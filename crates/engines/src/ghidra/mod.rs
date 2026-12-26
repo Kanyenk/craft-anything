@@ -847,6 +847,7 @@ impl DeepDecompiler for Session {
                 signature: None,
                 pseudocode: None,
                 created: false,
+                partial_reasons: Vec::new(),
             });
         }
         Ok(out)
@@ -864,6 +865,7 @@ fn decompiled(entry: u64, v: &Value) -> Option<DeepFunction> {
         signature: v.get("signature").and_then(Value::as_str).map(String::from),
         pseudocode: v.get("pseudocode").and_then(Value::as_str).map(String::from),
         created: v.get("created").and_then(Value::as_bool).unwrap_or(false),
+        partial_reasons: Vec::new(),
     })
 }
 

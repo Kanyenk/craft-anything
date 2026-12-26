@@ -20,6 +20,10 @@ pub struct DeepFunction {
     /// The saved analysis had no function here; the engine made one for this run only.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub created: bool,
+    /// Why the engine said its answer is incomplete (cut off by an output limit, for example),
+    /// in plain words. Empty when the engine gave its full answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partial_reasons: Vec<String>,
 }
 
 /// A deep (external-engine) source of decompilation, consulted by the native tools when Deep mode

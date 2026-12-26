@@ -922,6 +922,12 @@ fn build_evidence(
             ),
         ));
     }
+    if !df.partial_reasons.is_empty() {
+        e = e.limitation(Limitation::new(
+            "incomplete_pseudocode",
+            format!("{ename}'s pseudo-C for this function is incomplete: {}", df.partial_reasons.join("; ")),
+        ));
+    }
     if df.created {
         let made = if provider.engine() == "zword" {
             "Zword's analysis had no function here, so it decompiled this address as a function start (for this session, never saved); its bounds come from following the code from there".to_string()
@@ -965,7 +971,7 @@ mod tests {
                 return Err(ghidra::GhidraError::Bridge { code: "not_found".into(), message: "the address is not in executable memory".into() });
             }
             let pseudocode = Some(format!("int FUN_{entry:08x}(void) {{ return 0; }}"));
-            Ok(Some(DeepFunction { entry, name: format!("FUN_{entry:08x}"), signature: None, pseudocode, created: false }))
+            Ok(Some(DeepFunction { entry, name: format!("FUN_{entry:08x}"), signature: None, pseudocode, created: false, partial_reasons: Vec::new() }))
         }
         fn list_functions(&self) -> Result<Vec<DeepFunction>, ghidra::GhidraError> {
             Ok(Vec::new())
@@ -1019,7 +1025,14 @@ mod tests {
         fn decompile(&self, entry: u64, _: &dyn Fn() -> bool, waiting: &dyn Fn(&str)) -> Result<Option<DeepFunction>, ghidra::GhidraError> {
             waiting("Ghidra is decompiling this function (1 min so far; it gives up at 15 min)");
             *self.seen.lock().unwrap() = crate::inbox::activity(&self.inbox);
-            Ok(Some(DeepFunction { entry, name: "main".into(), signature: None, pseudocode: Some("int main(void) { return 0; }".into()), created: false }))
+            Ok(Some(DeepFunction {
+                entry,
+                name: "main".into(),
+                signature: None,
+                pseudocode: Some("int main(void) { return 0; }".into()),
+                created: false,
+                partial_reasons: Vec::new(),
+            }))
         }
         fn list_functions(&self) -> Result<Vec<DeepFunction>, ghidra::GhidraError> {
             Ok(Vec::new())
@@ -1070,7 +1083,14 @@ mod tests {
 }"
                 .into(),
             );
-            Ok(Some(DeepFunction { entry, name: "main".into(), signature: Some("int main(void)".into()), pseudocode, created: false }))
+            Ok(Some(DeepFunction {
+                entry,
+                name: "main".into(),
+                signature: Some("int main(void)".into()),
+                pseudocode,
+                created: false,
+                partial_reasons: Vec::new(),
+            }))
         }
         fn list_functions(&self) -> Result<Vec<DeepFunction>, ghidra::GhidraError> {
             Ok(Vec::new())
@@ -1147,7 +1167,7 @@ mod tests {
                 ExportReply::BlankText => Some(" \n\t".into()),
                 _ => Some(format!("int {name}(void) {{ return 73; }}")),
             };
-            Ok(Some(DeepFunction { entry, name, signature: None, pseudocode, created: false }))
+            Ok(Some(DeepFunction { entry, name, signature: None, pseudocode, created: false, partial_reasons: Vec::new() }))
         }
         fn list_functions(&self) -> Result<Vec<DeepFunction>, ghidra::GhidraError> {
             panic!("folder export uses the built-in function inventory")
@@ -1598,7 +1618,7 @@ mod tests {
         }
         fn decompile(&self, entry: u64, _: &dyn Fn() -> bool, _: &dyn Fn(&str)) -> Result<Option<DeepFunction>, ghidra::GhidraError> {
             let pseudocode = Some("int sub_parse(void) { return 0; }".into());
-            Ok(Some(DeepFunction { entry, name: "sub_parse".into(), signature: None, pseudocode, created: false }))
+            Ok(Some(DeepFunction { entry, name: "sub_parse".into(), signature: None, pseudocode, created: false, partial_reasons: Vec::new() }))
         }
         fn list_functions(&self) -> Result<Vec<DeepFunction>, ghidra::GhidraError> {
             Ok(Vec::new())
@@ -1849,6 +1869,44 @@ mod tests {
         let (reason, _) = why_not_ghidra(&s.ghidra_status());
         assert!(reason.contains("Ghidra 12.1.4") && reason.contains("Java 21"), "{reason}");
         assert!(!reason.contains("12.2"), "{reason}");
+    }
+
+    /// A Zword answer that stopped at Zword's output limit: its partial reason reaches the
+    /// limitations, and the pseudocode is kept as it is.
+    struct CutOff;
+
+    impl DeepDecompiler for CutOff {
+        fn engine(&self) -> &'static str {
+            "zword"
+        }
+        fn engine_version(&self) -> Option<String> {
+            Some("0.2.5".into())
+        }
+        fn decompile(&self, entry: u64, _: &dyn Fn() -> bool, _: &dyn Fn(&str)) -> Result<Option<DeepFunction>, ghidra::GhidraError> {
+            Ok(Some(DeepFunction {
+                entry,
+                name: "sub_140001760".into(),
+                signature: Some("int sub_140001760(void)".into()),
+                pseudocode: Some("int sub_140001760(void) {\n    a();\n/* output limit reached */".into()),
+                created: false,
+                partial_reasons: vec!["pseudocode output limit reached".into()],
+            }))
+        }
+        fn list_functions(&self) -> Result<Vec<DeepFunction>, ghidra::GhidraError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn a_partial_deep_answer_says_in_the_limitations_that_it_is_cut() {
+        let (elf, _) = tk::elf64(tk::ElfArch::X86_64, true);
+        let e = engine_with("prog", &elf);
+        with_deep(&e, Arc::new(CutOff));
+        let r = call(&e, "native_function_pseudocode", json!({"function": "main"}));
+        assert_eq!(r["environment"]["engine"], "zword", "{r}");
+        assert!(r["result"]["pseudo_code"].as_str().unwrap().contains("output limit reached"), "{r}");
+        let why = r["limitations"].as_array().unwrap().iter().find(|x| x["code"] == "incomplete_pseudocode").expect("says the answer is cut");
+        assert!(why.to_string().contains("Zword's pseudo-C for this function is incomplete: pseudocode output limit reached"), "{why}");
     }
 
     /// Zword is preferred when its path is configured: it is the engine tried first, and a Zword
