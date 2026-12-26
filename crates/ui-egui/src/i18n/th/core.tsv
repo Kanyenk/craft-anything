@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	โฟลเดอร์ Claude Code (CLA
 Clean room	Clean room
 Clean room / Deep	Clean room / Deep
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	Clean room ไม่อ่านโค้ด ไฟล์ หรือซอร์สหน้าเว็บของต้นฉบับ โหมด Deep อ่านด้วยทุกเครื่องมือที่ Craft Anything มี
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	Clean room ไม่อ่านโค้ด ไฟล์ หรือซอร์สหน้าเว็บของต้นฉบับ: ทำงานจากสิ่งที่มองเห็น Deep อ่านด้วยทุกเครื่องมือ และด้วย Ghidra เมื่อติดตั้งไว้ ทุกสิ่งที่พบจะบันทึกว่าใช้วิธีใด
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	Clean room ไม่อ่านโค้ด ไฟล์ หรือซอร์สหน้าเว็บของต้นฉบับ: ทำงานจากสิ่งที่มองเห็น Deep อ่านด้วยทุกเครื่องมือ และด้วย Ghidra เมื่อติดตั้งไว้ ทุกสิ่งที่พบจะบันทึกว่าใช้วิธีใด
 Clean room on	เปิด Clean room
 Clean room or Deep	Clean room หรือ Deep
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	Clean room: ไม่อ่านสิ่งใดภายในต้นฉบับ เราทำงานจากสิ่งที่มองเห็น: รูป หน้าเว็บอย่างที่ผู้เยี่ยมชมเห็น และการเฝ้าดูขณะรัน

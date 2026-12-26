@@ -271,6 +271,7 @@ pub enum Done {
     },
     /// Ghidra and its Java were downloaded and set up for Deep mode; the launcher the setup ended on.
     GhidraGot(PathBuf),
+    ZwordGot(PathBuf),
     /// A tool started by a button finished (see `CraftApp::act`).
     Acted {
         tool: &'static str,
@@ -1156,9 +1157,10 @@ impl CraftApp {
         if self.settings_dirty
             && let Some(mut s) = self.engine.try_session()
         {
-            // A Ghidra setting changed (its folder, its Java): look for it again.
-            if s.settings.engines.ghidra != self.settings.engines.ghidra {
+            // An engine setting changed (Ghidra's folder or Java, Zword's path): look again.
+            if s.settings.engines != self.settings.engines {
                 self.ghidra.status = None;
+                self.ghidra.zword = None;
             }
             // The `ai` table belongs to the ai crate (it edits it in the session); keep its copy.
             self.settings.ai = s.settings.ai.clone();
@@ -2640,6 +2642,7 @@ impl CraftApp {
             }
             Done::EngineGot { builder, installer } => self.engine_got(builder, installer),
             Done::GhidraGot(launcher) => self.ghidra_got(launcher),
+            Done::ZwordGot(launcher) => self.zword_got(launcher),
             Done::AssetKeys(keys) => self.asset_keys = Some(keys),
             Done::Wrote { what, path } => {
                 if let Some(p) = path {

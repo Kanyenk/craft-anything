@@ -127,6 +127,12 @@ pub struct GhidraFlow {
     pub upgrade: bool,
     /// The download running, as a job.
     pub job: Option<u64>,
+    /// Zword's executable, looked up once and remembered (`None` until looked for, `Some(None)`
+    /// when it isn't installed). Zword is the preferred Deep engine, so its presence means Deep
+    /// mode needs no Ghidra.
+    pub zword: Option<Option<PathBuf>>,
+    /// The Zword download running, as a job.
+    pub zword_job: Option<u64>,
     /// The project to start once Ghidra is ready (or the person goes on without it): the draft
     /// as it was when Start was pressed, so editing the next one meanwhile doesn't change it.
     pub start_after: Option<Box<crate::state::MakeDraft>>,
@@ -150,9 +156,15 @@ impl CraftApp {
         self.ghidra_status_cached().and_then(|st| st.install.as_ref()).map(|i| i.launcher.as_path())
     }
 
-    /// Deep mode is on, but it can't use Ghidra yet.
+    /// Deep mode is on, and it has neither Zword nor a usable Ghidra yet.
     pub fn ghidra_missing(&mut self) -> bool {
-        self.settings.deep_mode && !self.ghidra_ready()
+        if !self.settings.deep_mode {
+            return false;
+        }
+        // Zword is the preferred Deep engine: when it is installed, Deep mode never sends the
+        // person to get Ghidra. Looked up once and remembered like Ghidra's status.
+        let zword = self.ghidra.zword.get_or_insert_with(|| self.settings.zword_launcher()).is_some();
+        !zword && !self.ghidra_ready()
     }
 
     /// Download Ghidra and its Java in the background (the person already agreed).
@@ -194,7 +206,12 @@ impl CraftApp {
             // Kept until it's closed: there is a command in it to run.
             self.toast(no_decompiler_words(&missing), true);
         } else if self.ghidra_ready() {
-            self.toast(tr("Ghidra is ready. Deep mode uses it from now on."), false);
+            let zword = self.ghidra.zword.get_or_insert_with(|| self.settings.zword_launcher()).is_some();
+            if zword {
+                self.toast(tr("Ghidra is ready. Deep mode uses Zword first, with Ghidra as the fallback."), false);
+            } else {
+                self.toast(tr("Ghidra is ready. Deep mode uses it from now on."), false);
+            }
         }
         if let Some(draft) = waiting {
             self.start_draft(*draft);
@@ -205,6 +222,41 @@ impl CraftApp {
     fn ghidra_download(&self) -> Option<(Option<f32>, String)> {
         let j = self.jobs.running().find(|j| Some(j.id) == self.ghidra.job)?;
         Some(j.progress().map(|p| (p.fraction, p.message)).unwrap_or((None, tr("Starting…"))))
+    }
+
+    /// Download Zword into the engine store in the background (the person asked for it). Zword is
+    /// the preferred Deep decompiler: no Java, no long analysis.
+    pub(crate) fn get_zword(&mut self) {
+        if self.ghidra.zword_job.is_some_and(|id| self.jobs.running().any(|j| j.id == id)) {
+            return;
+        }
+        let engine = self.engine.clone();
+        let id = self.jobs.spawn(tr("Getting Zword"), true, move |j| {
+            let progress = j.reporter();
+            let opts = CallOptions::new(Caller::Ui).with_cancel(j.cancel.clone()).with_progress(&progress);
+            let out = engine.call("engines_install", serde_json::json!({"engine": "zword"}), opts).map_err(|e| e.for_people())?;
+            let launcher = match out {
+                ToolOutput::Value(v) => v["path"].as_str().map(PathBuf::from).unwrap_or_default(),
+                ToolOutput::Evidence(_) => PathBuf::new(),
+            };
+            Ok(Done::ZwordGot(launcher))
+        });
+        self.ghidra.zword_job = Some(id);
+    }
+
+    /// The Zword download while it runs: (fraction, "Zword · 20 of 42 MB").
+    fn zword_download(&self) -> Option<(Option<f32>, String)> {
+        let j = self.jobs.running().find(|j| Some(j.id) == self.ghidra.zword_job)?;
+        Some(j.progress().map(|p| (p.fraction, p.message)).unwrap_or((None, tr("Starting…"))))
+    }
+
+    /// Zword's install finished: look for it again and say so.
+    pub(crate) fn zword_got(&mut self, launcher: PathBuf) {
+        self.ghidra.zword_job = None;
+        self.ghidra.zword = None;
+        if !launcher.as_os_str().is_empty() {
+            self.toast(tr("Zword is ready. Deep mode uses it from now on."), false);
+        }
     }
 }
 
@@ -507,6 +559,40 @@ pub fn ghidra_status(app: &mut CraftApp, ui: &mut Ui) {
         Some(GhidraState::UnsupportedVersion) => {
             widgets::pill(ui, "Unsupported version", t.warning, t.raised).on_hover_text(detail(st).unwrap_or_default());
             get(app, ui, &trf("Get Ghidra {version}", &[("version", get::VERSION)]), true);
+        }
+    }
+}
+
+/// Settings → Engines: whether Zword is installed (the preferred Deep decompiler) and the way to
+/// get it. Its path is looked up once and remembered, like Ghidra's status.
+pub fn zword_status(app: &mut CraftApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    if let Some((fraction, message)) = app.zword_download() {
+        progress_bar(ui, fraction, &message);
+        return;
+    }
+    let found = app.ghidra.zword.get_or_insert_with(|| app.settings.zword_launcher()).clone();
+    match found {
+        Some(path) => {
+            widgets::pill(ui, "Installed", t.success, t.raised).on_hover_text(trf("Zword: {path}", &[("path", &path.display().to_string())]));
+        }
+        None => {
+            ui.horizontal(|ui| {
+                widgets::pill(ui, "Not installed", t.warning, t.raised);
+                let installable = craft_anything_engines::engine(craft_anything_engines::zword::ID).is_some_and(|e| e.host_pin().is_some());
+                if installable {
+                    if widgets::secondary(ui, Some("download"), "Get Zword").clicked() {
+                        app.get_zword();
+                    }
+                } else {
+                    let program = if cfg!(windows) { "zword.exe" } else { "zword" };
+                    ui.label(
+                        RichText::new(trf("Get it from its GitHub release page, then choose {program} below.", &[("program", program)]))
+                            .color(t.text_faint)
+                            .size(theme::CAPTION),
+                    );
+                }
+            });
         }
     }
 }

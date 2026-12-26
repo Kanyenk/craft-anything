@@ -322,9 +322,17 @@ pub(super) fn assets_note(ws: &Workspace, image_model: Option<&str>) -> String {
 /// Sent once when a Deep-mode build turn ended without decompiling anything.
 pub(super) const DECOMPILE_FIRST: &str = "You haven't decompiled anything yet, and Deep mode requires it. Do it now: open the original's main program with core_target_open, find the functions behind what you built (native_strings_find for names, settings and messages, then follow the references), and read each with native_function_pseudocode, waiting for every result. Put the real values, formulas and rules into app/MECHANICS.md with their function addresses, change the build to use them, and build it again.";
 
-/// Whether [`decompile_note`] may promise Ghidra's code: it is here, with a decompiler program for
-/// this computer (#2890).
+/// The Deep engine to name: Zword when it is installed (preferred, no Java needed), else Ghidra.
+pub(super) fn deep_engine_name(settings: &craft_anything_engine::Settings) -> &'static str {
+    if settings.zword_launcher().is_some() { "Zword" } else { "Ghidra" }
+}
+
+/// Whether [`decompile_note`] may promise a Deep engine's code: Zword is here, or Ghidra is here
+/// with a decompiler program for this computer (#2890).
 pub(super) fn decompiles_with_ghidra(settings: &craft_anything_engine::Settings) -> bool {
+    if settings.zword_launcher().is_some() {
+        return true;
+    }
     let st = settings.ghidra_status();
     st.install.is_some() && st.missing_decompiler.is_none()
 }
@@ -341,9 +349,9 @@ pub(super) fn decompile_note(game: bool, ghidra: bool) -> String {
         "\n- Deep mode is on: decompile the program before you estimate anything. Open its main program with core_target_open, find {what}, and read each with native_function_pseudocode. Write the constants, formulas and rules you find into app/MECHANICS.md with their function addresses, and mark a value \"estimated\" only after you looked for it in the code. Then write your own code from that sheet: never paste decompiled code into app/."
     );
     s.push_str(if ghidra {
-        " native_function_pseudocode reads the code with Ghidra, which has already analysed the program, so it answers in moments (the first call takes a minute or two while Ghidra opens it). If a call takes long, wait for it: never skip decompiling because it's slow."
+        " native_function_pseudocode reads the code with Ghidra or Zword (Zword when installed, Ghidra otherwise); your engine has already analysed the program, so it answers in moments (the first call can take a moment while the engine opens it). If a call takes long, wait for it: never skip decompiling because it's slow."
     } else {
-        " Ghidra isn't installed or has no decompiler for this computer, so native_function_pseudocode uses the built-in decompiler, which is rougher: check each value against a second function or the program's files before you trust it."
+        " Ghidra isn't installed (and neither is Zword, or it has no decompiler for this computer), so native_function_pseudocode uses the built-in decompiler, which is rougher: check each value against a second function or the program's files before you trust it."
     });
     s
 }

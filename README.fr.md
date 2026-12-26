@@ -134,7 +134,7 @@ Les deux modes pilotent le même moteur.
   et, lorsque vous l’autorisez, une image de la fenêtre de l’application. Les outils qui regarderaient à l’intérieur sont refusés
   et indiquent comment activer le mode Approfondi.
 - **Approfondi** : chaque outil est utilisé, pour votre usage privé. Le code et les fichiers d’un programme sont lus avec les
-  moteurs intégrés (et Ghidra lorsqu’il est installé), le JavaScript d’un site web est lu et sa page de démarrage est observée,
+  moteurs intégrés (et Zword ou Ghidra lorsqu’ils sont installés ; Zword est utilisé en priorité), le JavaScript d’un site web est lu et sa page de démarrage est observée,
   et le constructeur peut les utiliser tous.
 
 Le mode Salle blanche est une règle qui porte sur ce que Craft Anything propose et refuse. Ce n’est pas un bac
@@ -184,8 +184,8 @@ connecte Craft Anything aux applications d’agents de codage.
 Un moteur de rétro-ingénierie entièrement écrit en Rust, avec 320 outils (300 dans le moteur, le reste provenant des couches IA et
 setup) pour les programmes natifs, .NET, Java, Android, Apple, Electron/JavaScript, sites web,
 firmware, captures de paquets, bases de données et fichiers de jeux. Ses propres décodeurs, désassembleur et
-décompilateur fonctionnent sans aucun programme externe ; le mode Approfondi les utilise tous, et Ghidra lorsqu’il est
-installé. Il alimente l’application de bureau (egui), le CLI et le serveur MCP, et des parties s’exécutent dans
+décompilateur fonctionnent sans aucun programme externe ; le mode Approfondi les utilise tous, et Zword ou Ghidra lorsqu’ils sont
+installés (Zword est utilisé en priorité). Il alimente l’application de bureau (egui), le CLI et le serveur MCP, et des parties s’exécutent dans
 le navigateur en tant que WebAssembly. La liste complète se trouve dans [docs/tools.md](docs/tools.md).
 
 ## <a id="get-started"></a>Pour commencer

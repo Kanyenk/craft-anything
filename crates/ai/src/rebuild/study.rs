@@ -108,20 +108,29 @@ impl Worker {
                     Ok(out) => notes.push_str(&describe(&out)),
                     Err(e) => notes.push_str(&format!("A first look failed: {}\n", e.message)),
                 }
+                let deep_engine = super::brief::deep_engine_name(&self.engine.session().settings);
                 if !program.is_file() && deep {
                     self.step(
                         ws,
                         Step::Study,
                         Status::Inspecting,
-                        "Couldn't find the program to decompile, so Ghidra can't be used. Pick the game's or app's main folder or its program.",
+                        &format!(
+                            "Couldn't find the program to decompile, so {deep_engine} can't be used. Pick the game's or app's main folder or its program."
+                        ),
                     )?;
-                    notes.push_str(&format!("\n## Ghidra\n\nNo program was found in {}, so Ghidra couldn't be used.\n", path.display()));
+                    notes.push_str(&format!("\n## {deep_engine}\n\nNo program was found in {}, so {deep_engine} couldn't be used.\n", path.display()));
                 }
                 if let Some(done) = self.prepare_ghidra(&program, &ws.root) {
-                    // Deep mode always waits for Ghidra: the builder then decompiles with it straight away.
+                    // Deep mode always waits for the engine: the builder then decompiles with it
+                    // straight away.
                     let started = std::time::Instant::now();
                     // One line: the app's progress card shows how long it has been going.
-                    self.step(ws, Step::Study, Status::Inspecting, "Ghidra is analysing the program (only the first time; a big game takes a while)…")?;
+                    let line = if deep_engine == "Zword" {
+                        "Zword is preparing the program (only the first time; a big game takes a moment)…".to_string()
+                    } else {
+                        "Ghidra is analysing the program (only the first time; a big game takes a while)…".to_string()
+                    };
+                    self.step(ws, Step::Study, Status::Inspecting, &line)?;
                     let result = loop {
                         match done.recv_timeout(Duration::from_secs(30)) {
                             Ok(r) => break r,
@@ -130,11 +139,19 @@ impl Worker {
                         }
                     };
                     notes.push_str(&match result {
+                        Ok(()) if deep_engine == "Zword" => format!(
+                            "\n## Zword\n\nDeep mode: Zword has prepared {} ({} min), so decompiling it is quick.\n",
+                            program.display(),
+                            started.elapsed().as_secs() / 60
+                        ),
                         Ok(()) => format!(
                             "\n## Ghidra\n\nDeep mode: Ghidra has analysed {} ({} min), so decompiling it is quick.\n",
                             program.display(),
                             started.elapsed().as_secs() / 60
                         ),
+                        Err(e) if deep_engine == "Zword" => {
+                            format!("\n## Zword\n\nZword couldn't prepare {} ({e}), so decompiling uses the built-in decompiler.\n", program.display())
+                        }
                         Err(e) => format!("\n## Ghidra\n\nGhidra couldn't analyse {} ({e}), so decompiling uses the built-in decompiler.\n", program.display()),
                     });
                 }
@@ -327,29 +344,30 @@ impl Worker {
         Ok(kept)
     }
 
-    /// Deep mode with Ghidra installed: run Ghidra's one-time analysis of `program` on its own
-    /// thread; the receiver gets its result. The builder's tools share the analysis (waiting for it
-    /// rather than starting another), and it carries on if the person pauses, so nothing is lost.
-    /// It stops once `project` is deleted or the person stops it, and isn't started for a project
-    /// it was stopped for until a new request (#948).
+    /// Deep mode with Zword or Ghidra installed: run the engine's one-time preparation of
+    /// `program` on its own thread; the receiver gets its result. The builder's tools share the
+    /// work (waiting for it rather than starting another), and it carries on if the person pauses,
+    /// so nothing is lost. It stops once `project` is deleted or the person stops it, and isn't
+    /// started for a project it was stopped for until a new request (#948).
     pub(super) fn prepare_ghidra(&self, program: &Path, project: &Path) -> Option<Receiver<Result<(), String>>> {
-        // A folder (nothing in it recognised as the program) isn't something Ghidra can open.
+        // A folder (nothing in it recognised as the program) isn't something an engine can open.
         if !program.is_file() || is_electron_runtime(program) || craft_anything_engine::tools::deep::stopped(project) {
             return None;
         }
         let settings = {
             let s = self.engine.session();
-            if s.clean_room() || s.settings.ghidra_launcher().is_none() {
+            if s.clean_room() || (s.settings.ghidra_launcher().is_none() && s.settings.zword_launcher().is_none()) {
                 return None;
             }
             s.settings.clone()
         };
+        let engine = super::brief::deep_engine_name(&settings);
         let program = program.to_path_buf();
         let project = project.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         let (feed, events, wake) = (self.feed.clone(), self.tx.clone(), self.wake.clone());
         std::thread::Builder::new()
-            .name("ghidra-prepare".into())
+            .name("deep-prepare".into())
             .spawn(move || {
                 let result = std::fs::read(&program).map_err(|e| e.to_string()).and_then(|bytes| {
                     let sha = craft_anything_evidence::sha256_hex(&bytes);
@@ -365,7 +383,7 @@ impl Worker {
                     craft_anything_engine::tools::deep::prepare(&settings, &bytes, &sha, &project, &said)
                 });
                 if let Err(e) = &result {
-                    log::warn!("Ghidra's analysis of {} failed: {e}", program.display());
+                    log::warn!("{engine}'s preparation of {} failed: {e}", program.display());
                 }
                 let _ = tx.send(result);
             })
