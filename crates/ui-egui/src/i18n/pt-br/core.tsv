@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Pasta do Claude Code (CLAUDE_CONFIG_DIR)
 Clean room	Sala limpa
 Clean room / Deep	Sala limpa / Profundo
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	O modo Sala limpa nunca lê o código, os arquivos ou o código-fonte das páginas do original. O modo Profundo os lê com todas as ferramentas do Craft Anything.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	O modo Sala limpa nunca lê o código, os arquivos ou o código-fonte das páginas do original: trabalha apenas com o que é visível. O modo Profundo os lê com todas as ferramentas, incluindo o Ghidra quando instalado. Cada descoberta registra o modo utilizado.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	O modo Sala limpa nunca lê o código, os arquivos ou o código-fonte das páginas do original: trabalha apenas com o que é visível. O modo Profundo os lê com todas as ferramentas, incluindo o Ghidra quando instalado. Cada descoberta registra o modo utilizado.
 Clean room on	Modo Sala limpa ativado
 Clean room or Deep	Sala limpa ou Profundo
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	Sala limpa: nada do interior do original é lido. Trabalhamos com o que é visível: imagens, a página como aparece ao visitante e a observação da execução.

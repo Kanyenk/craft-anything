@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Claude Code 폴더 (CLAUDE_CONFIG_DIR)
 Clean room	클린룸
 Clean room / Deep	클린룸 / 심층
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	클린룸은 원본의 코드, 파일, 페이지 소스를 절대 읽지 않습니다. 심층 모드는 Craft Anything의 모든 도구로 읽습니다.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	클린룸은 원본의 코드, 파일, 페이지 소스를 절대 읽지 않고 눈에 보이는 것만으로 작업합니다. 심층은 모든 도구로 읽고, Ghidra가 설치되어 있으면 Ghidra도 씁니다. 발견한 내용마다 어느 쪽을 썼는지 기록됩니다.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	클린룸은 원본의 코드, 파일, 페이지 소스를 절대 읽지 않고 눈에 보이는 것만으로 작업합니다. 심층은 모든 도구로 읽고, Ghidra가 설치되어 있으면 Ghidra도 씁니다. 발견한 내용마다 어느 쪽을 썼는지 기록됩니다.
 Clean room on	클린룸 켜짐
 Clean room or Deep	클린룸 또는 심층
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	클린룸: 원본 내부는 전혀 읽지 않습니다. 그림, 방문자가 보는 페이지, 실행 모습처럼 눈에 보이는 것만으로 작업합니다.

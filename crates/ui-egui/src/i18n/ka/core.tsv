@@ -286,7 +286,7 @@ Classes	კლასები
 Clean room	სუფთა ოთახი
 Clean room / Deep	სუფთა ოთახი / ღრმა
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	სუფთა ოთახი ორიგინალის კოდს, ფაილებს ან გვერდის წყაროს არასოდეს კითხულობს. ღრმა რეჟიმი მათ Craft Anything-ის ყველა ხელსაწყოთი კითხულობს.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	სუფთა ოთახი ორიგინალის კოდს, ფაილებს ან გვერდის წყაროს არასოდეს კითხულობს: ის მუშაობს იმით, რასაც თქვენ ხედავთ. ღრმა მათ ყველა ხელსაწყოთი კითხულობს, და Ghidra-თიც, თუ ის დაყენებულია. ყოველი მიგნება აღრიცხავს, რომელი გამოიყენებოდა.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	სუფთა ოთახი ორიგინალის კოდს, ფაილებს ან გვერდის წყაროს არასოდეს კითხულობს: ის მუშაობს იმით, რასაც თქვენ ხედავთ. ღრმა მათ ყველა ხელსაწყოთი კითხულობს, და Ghidra-თიც, თუ ის დაყენებულია. ყოველი მიგნება აღრიცხავს, რომელი გამოიყენებოდა.
 Clean room on	სუფთა ოთახი ჩართულია
 Clean room or Deep	სუფთა ოთახი თუ ღრმა
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	სუფთა ოთახი: ორიგინალის შიგნით არაფერი იკითხება. ვმუშაობთ იმით, რასაც თქვენ ხედავთ: სურათებით, გვერდით ისე, როგორც მას ვიზიტორი ხედავს, და მისი მუშაობის დაკვირვებით.

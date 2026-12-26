@@ -217,7 +217,7 @@ const PLUMBING: &[(&str, &str)] = &[
     ("stuck_banner", "draws what the lock watchdog found; `sync::problems` and its log are the headless side"),
     ("act", "runs a button's tool on a worker (play, preview, open folder)"),
     ("acted", "shows a button tool's result (toast, open the preview)"),
-    ("engines_found", "a job's result"), ("engine_got", "a job's result"), ("ghidra_got", "a job's result"),
+    ("engines_found", "a job's result"), ("engine_got", "a job's result"), ("ghidra_got", "a job's result"), ("get_zword", "the Zword row's Get Zword button starts an install job"), ("zword_got", "a job's result"),
     ("sign_in_saved", "a query; web_site_open with signed_in: true fails when none is saved"), ("ghidra_ready", "a query"), ("ghidra_found", "a query"), ("ghidra_missing", "a query"), ("ghidra_status_cached", "a query; the remembered status verdict the other ghidra queries read"),
     ("save_roles", "part of set_role: saves the queued role choices in order"),
     ("roles_saved_next", "part of a role save's result: sends the next choices and a waiting Start"),

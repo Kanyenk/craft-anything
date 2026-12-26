@@ -408,6 +408,52 @@ const JADX_PINS: &[Pin] = &[Pin {
     strip_prefix: None,
 }];
 
+/// Zword 0.2.5 (Apache-2.0): a self-contained decompiler built for agents, installed into the
+/// engine store. SHA-256 as published in the release's SHA256SUMS. Intel Macs build it from
+/// source, so they have no pin here.
+const ZWORD_PINS: &[Pin] = &[
+    Pin {
+        os: Some("windows"),
+        arch: Some("x86_64"),
+        url: "https://github.com/sai2fast/zword/releases/download/v0.2.5/zword-v0.2.5-x86_64-pc-windows-msvc.zip",
+        sha256: "4e2518cd4dcf91865cba6732dd13a2447f99c79b7c43e81b143d1ae109327eb6",
+        format: ArchiveFormat::Zip,
+        strip_prefix: Some("zword-v0.2.5-x86_64-pc-windows-msvc/"),
+    },
+    Pin {
+        os: Some("windows"),
+        arch: Some("aarch64"),
+        url: "https://github.com/sai2fast/zword/releases/download/v0.2.5/zword-v0.2.5-aarch64-pc-windows-msvc.zip",
+        sha256: "e2f68002f36c05fbd74a64e99162eb62cda54a14b821f02b73dd5f88b38980f1",
+        format: ArchiveFormat::Zip,
+        strip_prefix: Some("zword-v0.2.5-aarch64-pc-windows-msvc/"),
+    },
+    Pin {
+        os: Some("linux"),
+        arch: Some("x86_64"),
+        url: "https://github.com/sai2fast/zword/releases/download/v0.2.5/zword-v0.2.5-x86_64-unknown-linux-gnu.tar.gz",
+        sha256: "629ab21285400414a206c38cf0936c2ee6cacd3bc3f67350c75b5992e72218c9",
+        format: ArchiveFormat::TarGz,
+        strip_prefix: Some("zword-v0.2.5-x86_64-unknown-linux-gnu/"),
+    },
+    Pin {
+        os: Some("linux"),
+        arch: Some("aarch64"),
+        url: "https://github.com/sai2fast/zword/releases/download/v0.2.5/zword-v0.2.5-aarch64-unknown-linux-gnu.tar.gz",
+        sha256: "77dfb61b38a12565730e562115a5029bff701066d9a419c15929f4558772b5d6",
+        format: ArchiveFormat::TarGz,
+        strip_prefix: Some("zword-v0.2.5-aarch64-unknown-linux-gnu/"),
+    },
+    Pin {
+        os: Some("macos"),
+        arch: Some("aarch64"),
+        url: "https://github.com/sai2fast/zword/releases/download/v0.2.5/zword-v0.2.5-aarch64-apple-darwin.tar.gz",
+        sha256: "be095a1e6ee9e0220cc4798cc6e281562cf40120f0dddf8f93090127fb41c4cb",
+        format: ArchiveFormat::TarGz,
+        strip_prefix: Some("zword-v0.2.5-aarch64-apple-darwin/"),
+    },
+];
+
 /// Ghidra 12.2 (any OS), as published in Ghidra's release notes. Installed by `ghidra::get`.
 const GHIDRA_PINS: &[Pin] = &[Pin {
     os: None,
@@ -494,9 +540,23 @@ const fn manual(
     }
 }
 
-/// Every external engine. Ghidra first, then in the order of the Settings → Engines path list
-/// (the `tool_paths!` list in the engine crate, which a test keeps identical to this order).
+/// Every external engine. Zword first (the preferred Deep-mode decompiler), then Ghidra, then
+/// in the order of the Settings → Engines path list (the `tool_paths!` list in the engine crate,
+/// which a test keeps identical to this order).
 pub const ENGINES: &[ExternalEngine] = &[
+    ExternalEngine {
+        id: crate::zword::ID,
+        name: "Zword",
+        needed_for: "Deep mode: faster decompiled code (no Java needed)",
+        exes: &["zword"],
+        exes_windows: &["zword.exe"],
+        known_paths: NO_PATHS,
+        versioned_paths: NO_VERSIONED_PATHS,
+        package_paths: NO_PKG_PATHS,
+        known_roots: NO_ROOTS,
+        path_setting: true,
+        install: Install::Pinned(ZWORD_PINS),
+    },
     ExternalEngine {
         id: crate::ghidra::get::ID,
         name: "Ghidra",

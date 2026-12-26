@@ -137,7 +137,7 @@ Both modes drive the same engine.
   and, when you allow it, a picture of the app's window. Tools that would look inside are refused
   and say how to turn on Deep mode.
 - **Deep**: every tool is used, for your private use. A program's code and files are read with the
-  built-in engines (and Ghidra when it's installed), a website's JavaScript is read and its start
+  built-in engines (and Zword or Ghidra when installed; Zword is used first), a website's JavaScript is read and its start
   page watched, and the builder may use all of them.
 
 Clean room is a rule about what Craft Anything offers and refuses. It is not an operating-system
@@ -191,8 +191,8 @@ connects Craft Anything to coding-agent apps.
 A pure-Rust reverse-engineering engine with 320 tools (300 in the engine, the rest from the AI and
 setup layers) for native programs, .NET, Java, Android, Apple, Electron/JavaScript, websites,
 firmware, packet captures, databases and game files. Its own decoders, disassembler and
-decompiler work without any outside program; Deep mode uses them all, and Ghidra when it's
-installed. It powers the desktop app (egui), the CLI and the MCP server, and parts of it run in
+decompiler work without any outside program; Deep mode uses them all, and Zword or Ghidra when
+installed (Zword is preferred). It powers the desktop app (egui), the CLI and the MCP server, and parts of it run in
 the browser as WebAssembly. The full list is in [docs/tools.md](docs/tools.md).
 
 ## Get started

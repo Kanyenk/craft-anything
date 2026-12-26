@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Složka Claude Code (CLAUDE_CONFIG_DIR)
 Clean room	Čistá místnost
 Clean room / Deep	Čistá místnost / Hloubkový režim
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	Režim Čistá místnost nikdy nečte kód, soubory ani zdrojový kód stránek originálu. Hloubkový režim je čte všemi nástroji, které Craft Anything nabízí.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	Režim Čistá místnost nikdy nečte kód, soubory ani zdrojový kód stránek originálu: vychází z toho, co vidíte. Hloubkový režim je čte všemi nástroji a také pomocí Ghidra, pokud je nainstalována. Každé zjištění zaznamenává použitý režim.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	Režim Čistá místnost nikdy nečte kód, soubory ani zdrojový kód stránek originálu: vychází z toho, co vidíte. Hloubkový režim je čte všemi nástroji a také pomocí Ghidra, pokud je nainstalována. Každé zjištění zaznamenává použitý režim.
 Clean room on	Režim Čistá místnost zapnutý
 Clean room or Deep	Čistá místnost nebo Hloubkový režim
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	Čistá místnost: nic uvnitř originálu nečteme. Vycházíme z toho, co vidíte: obrázky, stránka z pohledu návštěvníka a pozorování běhu.

@@ -1,7 +1,8 @@
 //! The NDJSON client: connects to the bridge socket, authenticates each request with the run
 //! token, and reads responses with a deadline and a cancel check so it can never block forever.
 
-use super::protocol::{GhidraError, Request, Response};
+use super::GhidraError;
+use super::protocol::{Request, Response};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};

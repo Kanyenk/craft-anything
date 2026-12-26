@@ -93,7 +93,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec(
             "native_source_folder_write",
             "Write pseudo-C to a folder",
-            "Write each function the built-in analysis found as pseudo-C to its own file, preferring Ghidra in Deep mode and falling back to the built-in decompiler with a reason. Running again with the same folder keeps finished files and continues. A versioned state file records the target's SHA-256 and each function's source; another target is refused. Stops starting functions at max_functions or max_seconds; an analysis or function already started may take longer. Files are written atomically. Refuses a folder with other files in it.",
+            "Write each function the built-in analysis found as pseudo-C to its own file, preferring Zword (or Ghidra) in Deep mode and falling back to the built-in decompiler with a reason. Running again with the same folder keeps finished files and continues. A versioned state file records the target's SHA-256 and each function's source; another target is refused. Stops starting functions at max_functions or max_seconds; an analysis or function already started may take longer. Files are written atomically. Refuses a folder with other files in it.",
             "Save a whole program as readable code files, a part at a time.",
             Toolset::Native,
             Effects::MUTATES_SESSION | Effects::WRITES_FILESYSTEM | Effects::CARRIES_TARGET_CONTENT,
@@ -1004,7 +1004,7 @@ fn deep_export_code(output: ToolOutput) -> Result<ExportCode, String> {
     }
     let ToolOutput::Evidence(evidence) = output else { return Err("The Deep engine returned no code evidence.".into()) };
     let code: Code = serde_json::from_value(evidence.result).map_err(|e| format!("The Deep engine's code result couldn't be read: {e}"))?;
-    let text = code.pseudo_code.filter(|s| !s.trim().is_empty()).ok_or("Ghidra returned no pseudo-C for this function.")?;
+    let text = code.pseudo_code.filter(|s| !s.trim().is_empty()).ok_or("The Deep engine returned no pseudo-C for this function.")?;
     Ok(ExportCode {
         name: code.function,
         text,
@@ -1018,6 +1018,11 @@ fn deep_export_code(output: ToolOutput) -> Result<ExportCode, String> {
         },
         limitations: evidence.limitations,
     })
+}
+
+/// The name of the engine a file came from, as the file header says it.
+fn export_engine_name(engine: &str) -> String {
+    if engine == "builtin" { "the built-in decompiler".to_string() } else { craft_anything_engines::display_name(engine).to_string() }
 }
 
 /// A file name that's safe everywhere, whatever a hostile program calls its function: the entry
@@ -1215,12 +1220,12 @@ fn native_source_folder_write(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOu
             code.limitations.insert(0, Limitation::new("deep_engine_unavailable", why));
         }
         let file = export_file_name(f.entry, &code.name);
-        let engine_name = if code.source.engine == "builtin" { "the built-in decompiler" } else { &code.source.engine };
+        let engine_name = export_engine_name(&code.source.engine);
         let mut text = format!(
             "// {} requested at {key}, from {}. Approximate pseudo-C from {}.\n// Source function at {}{}.\n",
             comment_safe(&code.name),
             comment_safe(&target_name),
-            comment_safe(engine_name),
+            comment_safe(&engine_name),
             comment_safe(&code.source.entry),
             code.source.engine_entry.as_deref().map(|a| format!(", engine address {}", comment_safe(a))).unwrap_or_default(),
         );
@@ -1264,14 +1269,17 @@ fn native_source_folder_write(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOu
     if functions_by_engine.contains_key("builtin") {
         lims.push(Limitation::new("pseudo_code_inferred", "Files attributed to the built-in decompiler contain register-level, approximate pseudo-C."));
     }
-    if functions_by_engine.contains_key("ghidra") {
+    let deep_engines: Vec<&str> = functions_by_engine.keys().filter(|e| e.as_str() != "builtin").map(|e| craft_anything_engines::display_name(e)).collect();
+    if !deep_engines.is_empty() {
+        let names = deep_engines.join(" and ");
         lims.push(Limitation::new(
             "deep_engine",
-            "Ghidra's pseudo-C is a reading aid, not the original source. Each file and state record identify its source.",
+            format!("{names}'s pseudo-C is a reading aid, not the original source. Each file and state record identify its source."),
         ));
+        let only = deep_engines.join(" or ");
         lims.push(Limitation::new(
             "builtin_function_inventory",
-            "The exported functions are those found by the built-in analysis; functions only Ghidra found are not included.",
+            format!("The exported functions are those found by the built-in analysis; functions only {only} found are not included."),
         ));
     }
     if deep_fallbacks > 0 {
@@ -1288,7 +1296,9 @@ fn native_source_folder_write(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOu
         1 => functions_by_engine.keys().next().cloned().unwrap_or_else(|| "builtin".into()),
         _ => "mixed".into(),
     };
-    let confidence = if done > 0 && functions_by_engine.get("ghidra") == Some(&done) { Confidence::Derived } else { Confidence::Inferred };
+    // Every written file came from an external Deep engine (Zword or Ghidra), none from the
+    // built-in lifter.
+    let confidence = if done > 0 && !functions_by_engine.contains_key("builtin") { Confidence::Derived } else { Confidence::Inferred };
     let environment = Environment { clean_room: ctx.session.clean_room(), engine, engine_version: None, host: host_triple(), language_id: None };
     let e = EvidenceBuilder::new("native_source_folder_write", ctx.session.active()?.target.subject(), environment)
         .params(params_json(&p))

@@ -4,8 +4,6 @@
 //! keys; the token is checked in constant time by the bridge. A response echoes the request id and
 //! either an `ok` result or an `error` with a stable code.
 
-use super::get::MissingDecompiler;
-use craft_anything_evidence::{ErrorCode, ToolError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,64 +31,6 @@ pub struct Response {
 pub struct WireError {
     pub code: String,
     pub message: String,
-}
-
-/// Why a bridge request failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum GhidraError {
-    #[error("could not start Ghidra: {0}")]
-    Launch(String),
-    /// Ghidra's own preflight refused it before any process started: a Java too old for that
-    /// release, a folder set as its Java with none in it, or a release no longer supported. The
-    /// person fixes that in Settings, so it must not be remembered for the target.
-    #[error("{0}")]
-    Preflight(String),
-    /// The install has no decompiler program for this computer, so its analysis couldn't lead to
-    /// pseudo-code. The person builds it (the message says how), so it must not be remembered for
-    /// the target either.
-    #[error("{0}")]
-    NoDecompiler(MissingDecompiler),
-    #[error("Ghidra timed out: {0}")]
-    Timeout(String),
-    #[error("the Ghidra bridge connection failed: {0}")]
-    Connection(String),
-    #[error("the Ghidra bridge sent something we couldn't read: {0}")]
-    Protocol(String),
-    #[error("the bridge rejected the request ({code}): {message}")]
-    Bridge { code: String, message: String },
-    #[error("cancelled")]
-    Cancelled,
-}
-
-impl GhidraError {
-    /// Turn a bridge failure into the engine's error contract.
-    pub fn into_tool_error(self) -> ToolError {
-        match self {
-            GhidraError::Launch(m) => ToolError::new(ErrorCode::EngineMissing, format!("Ghidra could not start: {m}"))
-                .with_remediation("Check the Ghidra install and JDK in Settings → Engines."),
-            // The preflight's own message says which Java it needs and where to set one.
-            GhidraError::Preflight(m) => ToolError::new(ErrorCode::EngineMissing, m),
-            GhidraError::NoDecompiler(m) => ToolError::new(ErrorCode::EngineMissing, m.to_string()),
-            GhidraError::Timeout(m) => ToolError::new(ErrorCode::TimedOut, m)
-                .with_remediation("Give Ghidra more time with engines.ghidra.startup_timeout_secs, or analyse a smaller target."),
-            GhidraError::Connection(m) => ToolError::new(ErrorCode::EngineMissing, format!("Lost the Ghidra bridge: {m}")),
-            GhidraError::Protocol(m) => ToolError::new(ErrorCode::GarbledOutput, format!("Ghidra bridge protocol error: {m}")),
-            GhidraError::Bridge { code, message } => match code.as_str() {
-                "not_found" => ToolError::new(ErrorCode::BadInput, message),
-                "unknown_method" => ToolError::new(ErrorCode::FeatureMissing, message),
-                "analysis_unfinished" => ToolError::new(ErrorCode::TimedOut, message),
-                "decompile_stopped" => ToolError::cancelled(),
-                _ => ToolError::new(ErrorCode::ProgramFailed, format!("Ghidra: {message}")),
-            },
-            GhidraError::Cancelled => ToolError::cancelled(),
-        }
-    }
-}
-
-impl From<GhidraError> for ToolError {
-    fn from(e: GhidraError) -> Self {
-        e.into_tool_error()
-    }
 }
 
 /// Constant-time byte comparison, so a token check leaks nothing through timing.

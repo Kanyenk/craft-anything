@@ -528,7 +528,7 @@ fn engines(app: &mut CraftApp, ui: &mut Ui) {
     one_control(
         ui,
         "Clean room / Deep",
-        "Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.",
+        "Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.",
         |ui| {
             let sel = usize::from(app.settings.deep_mode);
             if let Some(i) = widgets::segmented(ui, &["Clean room", "Deep"], sel, theme::ControlSize::Medium) {
@@ -537,6 +537,9 @@ fn engines(app: &mut CraftApp, ui: &mut Ui) {
         },
     );
     ui.add_space(theme::space::MD);
+    row(ui, "Zword", "The preferred decompiler for Deep mode: fast, with no Java needed. Craft Anything can download and set it up for you.", |ui| {
+        crate::engine_ui::zword_status(app, ui);
+    });
     row(ui, "Ghidra", "Adds its decompiler to Deep mode. Craft Anything can download and set it up for you.", |ui| {
         crate::engine_ui::ghidra_status(app, ui);
     });

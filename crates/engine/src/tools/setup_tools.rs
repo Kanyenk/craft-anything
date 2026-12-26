@@ -506,6 +506,14 @@ fn engines_list(ctx: &mut Ctx<'_>, _params: Value) -> Result<ToolOutput, ToolErr
             entry
         })
         .collect();
+    let zword = s.zword_launcher();
+    let deep_engine = if zword.is_some() {
+        Some("zword")
+    } else if ghidra_st.install.is_some() {
+        Some("ghidra")
+    } else {
+        None
+    };
     let inv = game::inventory(&game::Places::here(store.clone()));
     let builders: Vec<Value> = Builder::ALL
         .into_iter()
@@ -522,7 +530,13 @@ fn engines_list(ctx: &mut Ctx<'_>, _params: Value) -> Result<ToolOutput, ToolErr
     Ok(ToolOutput::Value(json!({
         "engine_store": store.display().to_string(),
         "engines": engines,
-        "deep_mode": {"enabled": s.deep_mode, "ghidra": ghidra_st.install.as_ref().map(|i| i.launcher.display().to_string()), "ghidra_state": ghidra_state_name(&ghidra_st.state)},
+        "deep_mode": {
+            "enabled": s.deep_mode,
+            "engine": deep_engine,
+            "zword": zword.as_ref().map(|p| p.display().to_string()),
+            "ghidra": ghidra_st.install.as_ref().map(|i| i.launcher.display().to_string()),
+            "ghidra_state": ghidra_state_name(&ghidra_st.state),
+        },
         "game_engines": builders,
     })))
 }
@@ -830,7 +844,10 @@ mod tests {
         let e = Engine::new(crate::testing::session());
         let out = e.call("engines_list", json!({}), CallOptions::new(Caller::Cli)).unwrap().to_json();
         let ids: Vec<&str> = out["result"]["engines"].as_array().unwrap().iter().filter_map(|v| v["id"].as_str()).collect();
-        assert!(ids.contains(&"adb") && ids.contains(&"ghidra"), "{ids:?}");
+        assert!(ids.contains(&"adb") && ids.contains(&"zword") && ids.contains(&"ghidra"), "{ids:?}");
+        assert_eq!(ids.first(), Some(&"zword"), "the preferred Deep engine is listed first");
+        assert_eq!(out["result"]["deep_mode"]["engine"], serde_json::Value::Null);
+        assert!(out["result"]["engines"].as_array().unwrap().iter().any(|v| v["id"] == "zword" && v["found"].is_null()));
         assert_eq!(out["result"]["game_engines"].as_array().map(Vec::len), Some(4));
         // Never a real download in tests: an engine nobody knows is refused before any network use.
         // (Unity/Unreal would download and open the vendor's installer on Windows.)

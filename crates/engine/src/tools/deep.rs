@@ -1,12 +1,14 @@
 //! The Deep-mode hook the native tools consult.
 //!
-//! When the session is **not** clean-room (Deep mode is on) and Ghidra is installed, the native
-//! decompile path prefers Ghidra's result through the *same* tool id (`native_function_pseudocode`),
-//! recording `environment.engine = "ghidra"` and a higher confidence. When Deep mode is off, or
-//! Ghidra is absent, or anything about the bridge fails, this returns `None` and the caller falls
-//! back to the built-in clean-room lifter — the clean-room path is never changed.
+//! When the session is **not** clean-room (Deep mode is on) and a Deep engine is installed, the
+//! native decompile path prefers its result through the *same* tool id (`native_function_pseudocode`),
+//! recording `environment.engine = "zword"` or `"ghidra"` and a higher confidence. **Zword is
+//! preferred** when it is installed (no Java, no long analysis); Ghidra is the fallback. When Deep
+//! mode is off, or no engine is installed, or anything about the engine fails, this returns `None`
+//! and the caller falls back to the built-in clean-room lifter — the clean-room path is never
+//! changed.
 //!
-//! The Ghidra session is launched lazily on first use and cached on the target, keyed by the
+//! The engine session is launched lazily on first use and cached on the target, keyed by the
 //! target's content and an analysis settings hash. A launch that fails is remembered so we don't
 //! retry it on every call.
 
@@ -14,6 +16,7 @@ use crate::settings::Settings;
 use crate::tool::{Ctx, ToolOutput};
 use crate::workspace::MANIFEST;
 use craft_anything_engines::ghidra::{self, DeepDecompiler, DeepFunction};
+use craft_anything_engines::zword;
 use craft_anything_evidence::{Confidence, Environment, ErrorCode, EvidenceBuilder, Limitation, Location, ToolError, host_triple};
 use craft_anything_platform::sync::Mutex;
 use std::collections::HashMap;
@@ -42,9 +45,9 @@ struct DeepSlot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unavailable {
-    /// Deep mode is on but Ghidra isn't installed.
+    /// Deep mode is on but no Deep engine (Zword or Ghidra) is installed.
     NotInstalled,
-    /// The program's bytes aren't loaded, so there was nothing to give Ghidra.
+    /// The program's bytes aren't loaded, so there was nothing to give the engine.
     NoBytes,
     /// Ghidra was stopped before it was ready.
     Stopped,
@@ -64,19 +67,25 @@ pub enum Unavailable {
     DecompileFailed,
 }
 
+/// The name people know a Deep engine by ("Ghidra", "Zword").
+fn engine_display(engine: &str) -> &'static str {
+    craft_anything_engines::display_name(engine)
+}
+
 impl Unavailable {
     /// A few plain words for the engine label of a fallback answer.
-    pub fn short(self) -> &'static str {
+    pub fn short(self, engine: &'static str) -> String {
+        let name = engine_display(engine);
         match self {
-            Unavailable::NotInstalled => "Ghidra isn't installed",
-            Unavailable::NoBytes => "the program's bytes aren't loaded",
-            Unavailable::Stopped => "Ghidra was stopped",
-            Unavailable::NotStarted => "Ghidra couldn't start",
-            Unavailable::NoDecompiler => "Ghidra has no decompiler program for this computer",
-            Unavailable::OpenFailed => "Ghidra couldn't open this program",
-            Unavailable::NoFunction => "Ghidra has no function here",
-            Unavailable::NoAnswer => "Ghidra had no answer",
-            Unavailable::DecompileFailed => "Ghidra couldn't decompile this function",
+            Unavailable::NotInstalled => format!("{name} isn't installed"),
+            Unavailable::NoBytes => "the program's bytes aren't loaded".into(),
+            Unavailable::Stopped => format!("{name} was stopped"),
+            Unavailable::NotStarted => format!("{name} couldn't start"),
+            Unavailable::NoDecompiler => format!("{name} has no decompiler program for this computer"),
+            Unavailable::OpenFailed => format!("{name} couldn't open this program"),
+            Unavailable::NoFunction => format!("{name} has no function here"),
+            Unavailable::NoAnswer => format!("{name} had no answer"),
+            Unavailable::DecompileFailed => format!("{name} couldn't decompile this function"),
         }
     }
 
@@ -97,30 +106,43 @@ impl Unavailable {
     }
 }
 
-/// Deep mode was asked for and Ghidra wasn't used: the typed reason and what to say about it.
+/// Deep mode was asked for and its engine wasn't used: the typed reason and what to say about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotUsed {
     pub reason: Unavailable,
-    /// Says only why Ghidra wasn't used; the caller adds what it did instead.
+    /// Says only why the engine wasn't used; the caller adds what it did instead.
     pub message: String,
+    /// Which engine was tried (or would have been): `zword`, or `ghidra` for Ghidra's own fallback.
+    pub engine: &'static str,
 }
 
 impl NotUsed {
+    /// A Ghidra answer, kept for the Ghidra-specific paths and tests.
     fn new(reason: Unavailable, message: impl Into<String>) -> Self {
-        NotUsed { reason, message: message.into() }
+        NotUsed { reason, message: message.into(), engine: "ghidra" }
+    }
+
+    /// A fallback naming the engine that was tried (`zword` or `ghidra`).
+    fn for_engine(engine: &'static str, reason: Unavailable, message: impl Into<String>) -> Self {
+        NotUsed { reason, message: message.into(), engine }
     }
 
     /// The limitation and result field code, the same everywhere a Deep request falls back.
     pub const CODE: &'static str = "deep_engine_unavailable";
 
-    /// The engine label of an answer the built-in lifter gave instead of Ghidra.
+    /// The plain name of the engine that gave no answer ("Ghidra", "Zword").
+    pub fn engine_name(&self) -> &'static str {
+        engine_display(self.engine)
+    }
+
+    /// The engine label of an answer the built-in lifter gave instead of the Deep engine.
     pub fn engine_label(&self) -> String {
-        format!("clean-room lifter (Deep mode fallback: {})", self.reason.short())
+        format!("clean-room lifter (Deep mode fallback: {})", self.reason.short(self.engine))
     }
 
     /// The machine-readable record of the fallback, for results and error details.
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({"requested": true, "engine": "ghidra", "reason": self.reason, "message": self.message})
+        serde_json::json!({"requested": true, "engine": self.engine, "reason": self.reason, "message": self.message})
     }
 }
 
@@ -135,12 +157,13 @@ struct TestProviderStart {
 /// and it's saved, so later sessions open it in moments.
 const ANALYSIS_LIMIT_SECS: u64 = 8 * 3600;
 
-/// Why Ghidra wasn't used, as said to the builder. These say only that; the caller adds what it did
-/// instead (the built-in decompiler's answer, or that no function was found).
-/// Deep mode is on but Ghidra isn't installed.
-pub const NOT_INSTALLED: &str = "Deep mode is on, but Ghidra isn't installed. The person can get Ghidra from Settings → Engines.";
-/// The person stopped Ghidra's analysis for this project.
-pub const STOPPED_NOTE: &str = "The person stopped Ghidra's analysis for this project; a new request starts it again.";
+/// Why the Deep engine wasn't used, as said to the builder. These say only that; the caller adds
+/// what it did instead (the built-in decompiler's answer, or that no function was found).
+/// Deep mode is on but no Deep engine (Zword or Ghidra) is installed.
+pub const NOT_INSTALLED: &str =
+    "Deep mode is on, but neither Zword nor Ghidra is installed. The person can get Zword from Settings → Engines (Ghidra works too).";
+/// The person stopped the Deep engine's analysis for this project.
+pub const STOPPED_NOTE: &str = "The person stopped the Deep engine's analysis for this project; a new request starts it again.";
 
 /// Why Ghidra can't be used, as (reason, remediation), from the one status verdict that every
 /// listing shows. What the builder sees here and what the availability panel says come from the
@@ -180,9 +203,14 @@ pub fn why_not_ghidra(st: &craft_anything_engines::ghidra::get::GhidraStatus) ->
     }
 }
 
+/// The engine Deep mode would use for `settings`: Zword when installed, else Ghidra.
+fn preferred_engine(settings: &Settings) -> &'static str {
+    if settings.zword_launcher().is_some() { "zword" } else { "ghidra" }
+}
+
 /// Get (or lazily create) the deep provider for the active target. `Err(Some(why))`: Deep mode is
-/// on but Ghidra can't be used; `Err(None)`: Clean room (never launches). Either way the caller
-/// uses the built-in engine.
+/// on but no Deep engine can be used; `Err(None)`: Clean room (never launches). Either way the
+/// caller uses the built-in engine.
 pub(super) fn provider_for_active(ctx: &mut Ctx<'_>) -> Result<Arc<dyn DeepDecompiler>, Option<NotUsed>> {
     if ctx.session.clean_room() {
         return Err(None);
@@ -197,7 +225,8 @@ pub(super) fn provider_for_active(ctx: &mut Ctx<'_>) -> Result<Arc<dyn DeepDecom
         if let Ok(t) = ctx.session.active_mut() {
             t.ext.remove::<DeepSlot>();
         }
-        return Err(Some(NotUsed::new(Unavailable::Stopped, STOPPED_NOTE)));
+        let engine = preferred_engine(&ctx.session.settings);
+        return Err(Some(NotUsed::for_engine(engine, Unavailable::Stopped, STOPPED_NOTE)));
     }
     // Already decided for this target?
     if let Ok(t) = ctx.session.active()
@@ -222,23 +251,51 @@ pub(super) fn provider_for_active(ctx: &mut Ctx<'_>) -> Result<Arc<dyn DeepDecom
         Err(_) => return Err(None),
     };
     if bytes.is_empty() {
-        return remember(ctx, Err(NotUsed::new(Unavailable::NoBytes, "Ghidra needs the program's bytes, which aren't loaded.")));
+        let engine = preferred_engine(&ctx.session.settings);
+        return remember(ctx, Err(NotUsed::for_engine(engine, Unavailable::NoBytes, "The Deep engine needs the program's bytes, which aren't loaded.")));
     }
 
     // A per-target language override (from core_target_open) wins over the global setting.
     let language = ctx.session.active().ok().and_then(|t| t.ext.get::<LanguageOverride>().map(|o| o.0.clone()));
-    // Not remembered: once the person installs Ghidra, the next call uses it.
-    let Some((cfg, digest)) = config(&ctx.session.settings, language) else {
+    let zword_cfg = zword_config(&ctx.session.settings);
+    let ghidra_cfg = config(&ctx.session.settings, language);
+    // Not remembered: once the person installs an engine, the next call uses it.
+    if zword_cfg.is_none() && ghidra_cfg.is_none() {
         // Not installed, or installed and unusable (a legacy install under a refusing policy, a
-        // Java too old): the reason says which, not just "not installed".
+        // Java too old): the reason says which, not just "not installed". A plain "not installed"
+        // now means neither Deep engine is installed; the message names both.
         let (message, _) = why_not_ghidra(&ctx.session.settings.ghidra_status());
-        return Err(Some(NotUsed::new(Unavailable::NotInstalled, message)));
-    };
+        let (engine, message) = if message == NOT_INSTALLED { ("zword", NOT_INSTALLED.to_string()) } else { ("ghidra", message) };
+        return Err(Some(NotUsed::for_engine(engine, Unavailable::NotInstalled, message)));
+    }
     let cancel = ctx.cancel.clone();
     let cancel_fn = move || cancel.is_cancelled() || workspace.as_deref().is_some_and(stopped);
     let progress = ctx.progress;
     let report = |f: f32, m: &str| (progress)(crate::tool::Progress { fraction: Some(f), message: m.to_string() });
 
+    // Zword is preferred when installed: fast and self-contained. Ghidra stays as the fallback.
+    if let Some(zcfg) = zword_cfg {
+        match zword::Session::start(&zcfg, bytes.as_ref(), &sha256, &cancel_fn, &report) {
+            Ok(session) => return remember(ctx, Ok(Arc::new(session) as Arc<dyn DeepDecompiler>)),
+            // Stopped by the caller: try again next time rather than remembering a failure.
+            Err(ghidra::GhidraError::Cancelled) => {
+                return Err(Some(NotUsed::for_engine("zword", Unavailable::Stopped, "Zword was stopped before it was ready.")));
+            }
+            Err(e) if ghidra_cfg.is_some() => {
+                log::warn!("Deep mode (Zword) unavailable; trying Ghidra: {}", e.message());
+            }
+            Err(e) => {
+                log::warn!("Deep mode (Zword) unavailable; using the built-in engine: {}", e.message());
+                return remember(
+                    ctx,
+                    Err(NotUsed::for_engine("zword", Unavailable::OpenFailed, format!("Zword couldn't open this program ({}).", e.message()))),
+                );
+            }
+        }
+    }
+    let Some((cfg, digest)) = ghidra_cfg else {
+        return Err(Some(NotUsed::for_engine("zword", Unavailable::NotInstalled, NOT_INSTALLED)));
+    };
     match ghidra::Session::start(&cfg, bytes.as_ref(), &sha256, &digest, &cancel_fn, &report) {
         Ok(session) => remember(ctx, Ok(Arc::new(session))),
         // Stopped by the caller: try again next time rather than remembering a failure.
@@ -252,6 +309,42 @@ pub(super) fn provider_for_active(ctx: &mut Ctx<'_>) -> Result<Arc<dyn DeepDecom
         Err(e) => {
             log::warn!("Deep mode (Ghidra) unavailable; using the built-in engine: {e}");
             remember(ctx, Err(NotUsed::new(Unavailable::OpenFailed, format!("Ghidra couldn't open this program ({e})."))))
+        }
+    }
+}
+
+/// Zword's settings for a target (`None`: Zword isn't installed). Zword runs directly, with no
+/// Java and no language override (it detects the processor from the image itself).
+fn zword_config(settings: &Settings) -> Option<zword::Config> {
+    Some(zword::Config {
+        exe: settings.zword_launcher()?,
+        store_dir: settings.engine_store_dir(),
+        request_timeout: Duration::from_secs(zword::REQUEST_TIME_SECS),
+    })
+}
+
+/// Start Ghidra as the fallback when Zword opened the target but couldn't answer this request.
+/// `None` when Ghidra isn't installed or didn't start; the caller keeps its Zword answer.
+fn ghidra_fallback_start(ctx: &Ctx<'_>, cancel: &(dyn Fn() -> bool + Send + Sync)) -> Option<Arc<dyn DeepDecompiler>> {
+    let (bytes, sha256) = match ctx.session.active() {
+        Ok(t) => (t.target.bytes.clone(), t.target.sha256.clone()),
+        Err(_) => return None,
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    let language = ctx.session.active().ok().and_then(|t| t.ext.get::<LanguageOverride>().map(|o| o.0.clone()));
+    let (cfg, digest) = config(&ctx.session.settings, language)?;
+    let progress = ctx.progress;
+    let report = |f: f32, m: &str| (progress)(crate::tool::Progress { fraction: Some(f), message: m.to_string() });
+    match ghidra::Session::start(&cfg, bytes.as_ref(), &sha256, &digest, cancel, &report) {
+        Ok(session) => {
+            log::warn!("Deep mode (Zword) couldn't serve this request; trying Ghidra");
+            Some(Arc::new(session) as Arc<dyn DeepDecompiler>)
+        }
+        Err(e) => {
+            log::warn!("Deep mode (Ghidra fallback) unavailable: {}", e.message());
+            None
         }
     }
 }
@@ -279,6 +372,20 @@ fn config(settings: &Settings, language_override: Option<String>) -> Option<(ghi
 /// doing the same. `progress` gets a line now and then. It stops early once `project`, the
 /// workspace whose build asked, is deleted or stops it ([`stop_for`]) (#948).
 pub fn prepare(settings: &Settings, bytes: &[u8], sha256: &str, project: &Path, progress: &(dyn Fn(&str) + Send + Sync)) -> Result<(), String> {
+    let asked = Asked::new(project);
+    let record = project.join(MANIFEST);
+    let closing = || {
+        CLOSING.load(Ordering::SeqCst)
+            // Only a record known to be gone: a drive that can't be read for a moment isn't a delete.
+            || matches!(record.try_exists(), Ok(false))
+            || stopped(project)
+    };
+    // Zword imports the target and indexes it in moments; it needs no saved analysis.
+    if let Some(zcfg) = zword_config(settings) {
+        let result = zword::prepare(&zcfg, bytes, sha256, &closing, &|m| progress(m)).map_err(|e| e.message());
+        drop(asked);
+        return result;
+    }
     let (cfg, digest) = config(settings, None).ok_or_else(|| NOT_INSTALLED.to_string())?;
     let asked = Asked::new(project);
     let record = project.join(MANIFEST);
@@ -495,8 +602,9 @@ pub enum At {
 /// Decompile the function at `at` with the deep engine if available. `our_base` is the image
 /// base the built-in engine reads the program at; Ghidra may have loaded it elsewhere (a
 /// position-independent ELF goes to 0x100000), so addresses are moved between the two.
-/// `Err(why)` → the caller uses the built-in lifter and passes on why Ghidra wasn't used (`None`
-/// in Clean room), with a typed reason to put on its answer. `Ok(Err(..))` only for a cancellation the caller should surface.
+/// `Err(why)` → the caller uses the built-in lifter and passes on why the Deep engine wasn't used
+/// (`None` in Clean room), with a typed reason to put on its answer. `Ok(Err(..))` only for a
+/// cancellation the caller should surface.
 pub fn pseudo_code(ctx: &mut Ctx<'_>, at: At, our_base: u64, params: serde_json::Value) -> Result<Result<ToolOutput, ToolError>, Option<NotUsed>> {
     let provider = provider_for_active(ctx)?;
     let rebase = ghidra::Rebase::new(our_base, provider.image_base());
@@ -517,13 +625,41 @@ pub fn pseudo_code(ctx: &mut Ctx<'_>, at: At, our_base: u64, params: serde_json:
     let cancel = ctx.cancel.clone();
     match provider.decompile(entry, &|| cancel.is_cancelled(), &waiting) {
         Ok(Some(df)) => {
-            let renames = user_renames(ctx, rebase);
+            let renames = user_renames(ctx, rebase, provider.engine());
             Ok(build_evidence(ctx, provider.as_ref(), df, rebase, &renames, params))
         }
-        Ok(None) => Err(Some(NotUsed::new(Unavailable::NoAnswer, "Ghidra had no answer for this function."))),
+        Ok(None) => {
+            let engine = provider.engine();
+            Err(Some(NotUsed::for_engine(engine, Unavailable::NoAnswer, format!("{} had no answer for this function.", engine_display(engine)))))
+        }
         Err(ghidra::GhidraError::Cancelled) => Ok(Err(ToolError::cancelled())),
         Err(e) => {
-            log::warn!("Ghidra decompile failed; falling back to the built-in engine: {e}");
+            // Ghidra stays the fallback even after Zword opened the target: when Zword can't
+            // serve this request, an installed Ghidra gets the same request (in its address
+            // space), and its answer is used when it gives one.
+            if provider.engine() == "zword" {
+                let token = cancel.clone();
+                let cancel_now = move || token.is_cancelled();
+                if let Some(gh) = ghidra_fallback_start(ctx, &cancel_now) {
+                    let g_rebase = ghidra::Rebase::new(our_base, gh.image_base());
+                    let g_entry = match at {
+                        At::Ours(a) => g_rebase.to_engine(a),
+                        At::Engine(a) => a,
+                    };
+                    match gh.decompile(g_entry, &cancel_now, &waiting) {
+                        Ok(Some(df)) => {
+                            let renames = user_renames(ctx, g_rebase, gh.engine());
+                            return Ok(build_evidence(ctx, gh.as_ref(), df, g_rebase, &renames, params));
+                        }
+                        Ok(None) => log::warn!("Deep mode (Ghidra fallback) had no answer for this function"),
+                        Err(ghidra::GhidraError::Cancelled) => return Ok(Err(ToolError::cancelled())),
+                        Err(ge) => log::warn!("Deep mode (Ghidra fallback) decompile failed: {}", ge.message()),
+                    }
+                }
+            }
+            let engine = provider.engine();
+            let ename = engine_display(engine);
+            log::warn!("Deep mode ({ename}) decompile failed; falling back to the built-in engine: {}", e.message());
             // A dead bridge (Ghidra crashed or was killed) is started again on the next call; the
             // saved analysis makes that quick.
             if matches!(e, ghidra::GhidraError::Connection(_) | ghidra::GhidraError::Protocol(_))
@@ -532,31 +668,45 @@ pub fn pseudo_code(ctx: &mut Ctx<'_>, at: At, our_base: u64, params: serde_json:
                 t.ext.remove::<DeepSlot>();
             }
             Err(Some(match e {
-                // The bridge looks up the function containing the address and, when its analysis
-                // has none, tries to make one there; the message says why it couldn't.
+                // Ghidra's bridge looks up the function containing the address and, when its
+                // analysis has none, tries to make one there; the message says why it couldn't.
+                // Zword's adapter does the same with --assume-entry.
                 ghidra::GhidraError::Bridge { ref code, ref message } if code == "not_found" => {
-                    NotUsed::new(Unavailable::NoFunction, format!("Ghidra's analysis has no function at this address and it couldn't make one: {message}."))
+                    let text = if engine == "ghidra" {
+                        format!("Ghidra's analysis has no function at this address and it couldn't make one: {message}.")
+                    } else {
+                        format!("{ename}'s analysis has no function at this address: {message}.")
+                    };
+                    NotUsed::for_engine(engine, Unavailable::NoFunction, text)
                 }
-                e => NotUsed::new(Unavailable::DecompileFailed, format!("Ghidra couldn't decompile this function ({e}).")),
+                e => NotUsed::for_engine(engine, Unavailable::DecompileFailed, format!("{ename} couldn't decompile this function ({}).", e.message())),
             }))
         }
     }
 }
 
-/// A name Ghidra may use → the person's name for it, and the address (ours) they named.
+/// A name an engine may use → the person's name for it, and the address (ours) they named.
 type Renames = HashMap<String, (String, u64)>;
 
-/// For each address the person named, the names Ghidra may give it, each with the person's name:
-/// the ones Ghidra makes from its own address (`FUN_00101160`, `DAT_…`, `LAB_…`) and the program's
-/// own symbol, which Ghidra uses too. Our made-up `sub_…` names are left out; Ghidra never uses them.
-fn user_renames(ctx: &mut Ctx<'_>, rebase: ghidra::Rebase) -> Renames {
+/// For each address the person named, the names the engine may give it, each with the person's
+/// name: Ghidra's own (`FUN_00101160`, `DAT_…`, `LAB_…`), Zword's own (`sub_140001550`,
+/// `g_1400a3000`, in 8-digit or plain hex), and the program's own symbol, which both use too.
+/// Our made-up `sub_…` names are left out for Ghidra; Ghidra never uses them.
+fn user_renames(ctx: &mut Ctx<'_>, rebase: ghidra::Rebase, engine: &str) -> Renames {
     let mut out = Renames::new();
     let Ok(st) = super::native_common::native(ctx) else { return out };
     let Ok(t) = ctx.session.active() else { return out };
     for (&a, name) in &t.annotations.names {
         let theirs = rebase.to_engine(a);
-        for prefix in ["FUN", "DAT", "LAB"] {
-            out.entry(format!("{prefix}_{theirs:08x}")).or_insert_with(|| (name.clone(), a));
+        if engine == "zword" {
+            for prefix in ["sub", "g"] {
+                out.entry(format!("{prefix}_{theirs:08x}")).or_insert_with(|| (name.clone(), a));
+                out.entry(format!("{prefix}_{theirs:x}")).or_insert_with(|| (name.clone(), a));
+            }
+        } else {
+            for prefix in ["FUN", "DAT", "LAB"] {
+                out.entry(format!("{prefix}_{theirs:08x}")).or_insert_with(|| (name.clone(), a));
+            }
         }
         if let Some(symbol) = st.prog.name_at(a).filter(|n| n != name && !n.starts_with("sub_")) {
             out.entry(symbol).or_insert_with(|| (name.clone(), a));
@@ -699,6 +849,7 @@ fn build_evidence(
     params: serde_json::Value,
 ) -> Result<ToolOutput, ToolError> {
     let subject = ctx.session.active()?.target.subject();
+    let ename = engine_display(provider.engine());
     let env = Environment {
         clean_room: false,
         engine: provider.engine().to_string(),
@@ -742,38 +893,42 @@ fn build_evidence(
         // inferred lifter, but still a reading aid rather than source.
         .confidence(Confidence::Derived)
         .target_content(true)
-        .limitation(Limitation::new("deep_engine", "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"))
+        .limitation(Limitation::new("deep_engine", format!("the pseudo-C comes from the external Deep engine ({ename}), not the original source")))
         .location(Location::address(entry));
     if !rebase.is_identity() {
         e = e.limitation(Limitation::new(
             "engine_rebased",
             format!(
-                "Ghidra loaded this program at {:#x}, not where the built-in engine reads it ({:#x}); entry is the built-in address, engine_entry Ghidra's, and the addresses in Ghidra's names inside the pseudo-C (FUN_…, DAT_…) are Ghidra's",
+                "{ename} loaded this program at {:#x}, not where the built-in engine reads it ({:#x}); entry is the built-in address, engine_entry {ename}'s, and the addresses in {ename}'s names inside the pseudo-C (FUN_…, DAT_…) are {ename}'s",
                 rebase.theirs(),
                 rebase.ours(),
             ),
         ));
     }
     if renamed {
+        let own_names =
+            if provider.engine() == "zword" { "its sub_/g_ name or the program's symbol" } else { "its FUN_/DAT_/LAB_ name or the program's symbol" };
         e = e.limitation(Limitation::new(
             "user_names_applied",
-            "the names you set replace Ghidra's own in this pseudo-C, matched by the name Ghidra gives each address (its FUN_/DAT_/LAB_ name or the program's symbol)",
+            format!("the names you set replace {ename}'s own in this pseudo-C, matched by the name {ename} gives each address ({own_names})"),
         ));
     }
     if !not_in_code.is_empty() {
         e = e.limitation(Limitation::new(
             "user_names_not_in_code",
             format!(
-                "Ghidra's own name is kept in the code for these names you set, because they aren't C names or the code already uses them for something else: {}",
+                "{ename}'s own name is kept in the code for these names you set, because they aren't C names or the code already uses them for something else: {}",
                 not_in_code.join(", ")
             ),
         ));
     }
     if df.created {
-        e = e.limitation(Limitation::new(
-            "made_on_demand",
-            "Ghidra's analysis had no function here, so it made one starting at this address (for this session, never saved); its bounds come from following the code from there",
-        ));
+        let made = if provider.engine() == "zword" {
+            "Zword's analysis had no function here, so it decompiled this address as a function start (for this session, never saved); its bounds come from following the code from there".to_string()
+        } else {
+            "Ghidra's analysis had no function here, so it made one starting at this address (for this session, never saved); its bounds come from following the code from there".to_string()
+        };
+        e = e.limitation(Limitation::new("made_on_demand", made));
     }
     Ok(ToolOutput::evidence(e.build()?))
 }
@@ -1693,5 +1848,31 @@ mod tests {
         let (reason, _) = why_not_ghidra(&s.ghidra_status());
         assert!(reason.contains("Ghidra 12.1.4") && reason.contains("Java 21"), "{reason}");
         assert!(!reason.contains("12.2"), "{reason}");
+    }
+
+    /// Zword is preferred when its path is configured: it is the engine tried first, and a Zword
+    /// that can't start is named as such in the fallback (never as Ghidra).
+    #[test]
+    fn zword_is_tried_first_when_configured() {
+        let (elf, _) = tk::elf64(tk::ElfArch::X86_64, true);
+        let e = engine_with("prog", &elf);
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join(if cfg!(windows) { "zword.exe" } else { "zword" });
+        std::fs::write(&exe, b"not a real Zword").unwrap();
+        {
+            let mut s = e.session();
+            s.settings.deep_mode = true;
+            s.settings.engines.tools.zword = Some(exe);
+        }
+        let r = call(&e, "native_function_pseudocode", json!({"function": "main"}));
+        let field = &r["result"]["deep_engine_unavailable"];
+        assert_eq!(field["engine"], "zword", "{r}");
+        assert_eq!(field["reason"], "open_failed", "{r}");
+        assert!(field["message"].as_str().unwrap().starts_with("Zword couldn't open this program ("), "{field}");
+        assert_eq!(r["result"]["engine"], "clean-room lifter (Deep mode fallback: Zword couldn't open this program)");
+        assert!(r["summary"].as_str().unwrap().contains("Deep mode was on but Zword wasn't used"), "{}", r["summary"]);
+        // The failure is remembered for the target: the next call does not try to start it again.
+        let r2 = call(&e, "native_function_pseudocode", json!({"function": "main"}));
+        assert_eq!(r2["result"]["deep_engine_unavailable"]["engine"], "zword", "{r2}");
     }
 }
