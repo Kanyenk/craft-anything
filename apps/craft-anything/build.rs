@@ -1,7 +1,8 @@
 //! Windows only: embed the app icon, version info (VERSIONINFO) and the Common-Controls v6
 //! manifest into `craft-anything.exe`. The manifest makes the loader bind COMCTL32 v6, which
-//! provides the `TaskDialog` entry points that the dialog library imports; without it Windows
-//! refuses to start the app ("Point d'entrée introuvable: TaskDialog").
+//! provides the `TaskDialog` entry points that the Windows dialog code (winsafe, used by the
+//! update and nightly helpers) imports; without it Windows refuses to start the app
+//! ("Point d'entrée introuvable: TaskDialog").
 //!
 //! On every other target this does nothing for Windows resources. On all targets, the build
 //! channel comes from `CRAFT_ANYTHING_BUILD_CHANNEL`: `nightly-v1` compiles a Nightly build with
@@ -76,6 +77,6 @@ fn main() {
             println!("cargo::error=embedding Windows resources failed: {e}");
             return;
         }
-        println!("cargo:warning=craft-anything.exe built without icon/version resources: {e}");
+        println!("cargo:warning=craft-anything.exe built without icon/version resources or its Common-Controls v6 manifest: {e}");
     }
 }
