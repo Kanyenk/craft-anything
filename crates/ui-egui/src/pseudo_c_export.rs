@@ -8,6 +8,7 @@ use crate::i18n::{tr, trf};
 use crate::widgets;
 use craft_anything_engine::evidence::Evidence;
 use egui::Ui;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const INCOMPLETE_CODE: &str = "incomplete_pseudocode";
@@ -81,9 +82,24 @@ pub(crate) fn build(e: &Evidence) -> Option<PseudoCFile> {
 }
 
 fn write_to(folder: &Path, file: &PseudoCFile) -> Result<PathBuf, String> {
-    let path = folder.join(&file.file_name);
-    std::fs::write(&path, file.text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
+    let (stem, ext) = file.file_name.rsplit_once('.').unwrap_or((file.file_name.as_str(), ""));
+    let mut n = 1u32;
+    loop {
+        let name = match (n, ext.is_empty()) {
+            (1, _) => file.file_name.clone(),
+            (_, true) => format!("{stem}_{n}"),
+            (_, false) => format!("{stem}_{n}.{ext}"),
+        };
+        let path = folder.join(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut out) => {
+                out.write_all(file.text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
 }
 
 /// Ask for a folder, then write this partial pseudo-C result there.
@@ -176,6 +192,23 @@ mod tests {
         let path = write_to(&root, &file).unwrap();
         assert_eq!(path, root.join(&file.file_name));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), file.text);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writing_twice_keeps_the_first_file_and_picks_a_new_name() {
+        let root = std::env::temp_dir().join(format!("ca-pseudo-export-unique-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let e = evidence(vec![Limitation::new(INCOMPLETE_CODE, "pseudocode output limit reached")], Some("int f(void) { return 0; }"));
+        let file = build(&e).unwrap();
+        let first = write_to(&root, &file).unwrap();
+        std::fs::write(&first, "old content").unwrap();
+        let second = write_to(&root, &file).unwrap();
+        assert_eq!(first, root.join(&file.file_name));
+        assert_eq!(second, root.join("140001760_long_chain_2.c"));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "old content");
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), file.text);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
