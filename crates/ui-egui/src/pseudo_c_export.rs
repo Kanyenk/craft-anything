@@ -1,7 +1,8 @@
-//! Writing a partial Zword pseudo-C result to a folder the person picks.
+//! Writing a pseudo-C result (complete or cut) to a folder the person picks.
 //!
-//! The file starts with a comment header: function, address, binary, engine and the
-//! `incomplete_pseudocode` limitation. Then it holds the whole pseudo-C text Zword returned.
+//! The file starts with a comment header: function, address, binary, engine and, when the
+//! pseudo-C is cut, the `incomplete_pseudocode` limitation. Then it holds the whole pseudo-C
+//! text the engine returned.
 
 use crate::CraftApp;
 use crate::i18n::{tr, trf};
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 const INCOMPLETE_CODE: &str = "incomplete_pseudocode";
 
-/// A readable file to write for one partial pseudo-C result.
+/// A readable file to write for one pseudo-C result.
 pub(crate) struct PseudoCFile {
     file_name: String,
     text: String,
@@ -28,12 +29,17 @@ fn field<'a>(e: &'a Evidence, key: &str) -> Option<&'a str> {
 }
 
 fn can_write(e: &Evidence) -> bool {
-    e.limitations.iter().any(|l| l.code == INCOMPLETE_CODE) && code_text(e).is_some()
+    code_text(e).is_some()
 }
 
-/// The button shown beside a partial pseudo-C result; true when clicked.
+/// The button shown beside a pseudo-C result; true when clicked.
 pub fn button(ui: &mut Ui, e: &Evidence) -> bool {
     can_write(e) && widgets::secondary(ui, Some("folder"), "Write the pseudo-C to a folder…").clicked()
+}
+
+/// The button that writes every pseudo-C result of the ledger to one folder; true when clicked.
+pub fn all_button(ui: &mut Ui, evidences: &[Evidence]) -> bool {
+    evidences.iter().any(can_write) && widgets::secondary(ui, Some("folder"), "Write all the pseudo-C to a folder…").clicked()
 }
 
 fn one_line(s: &str) -> String {
@@ -59,26 +65,30 @@ fn file_name(address: &str, function: &str) -> String {
     format!("{stem}.c")
 }
 
-/// Build the readable file for an evidence with the `incomplete_pseudocode` limitation.
-/// `None` when the evidence does not have that limitation or carries no pseudo-C text.
+/// Build the readable file for an evidence that carries pseudo-C text.
+/// `None` when the evidence carries no pseudo-C text. The `Limitation` line is present only
+/// when the pseudo-C is cut (`incomplete_pseudocode`).
 pub(crate) fn build(e: &Evidence) -> Option<PseudoCFile> {
-    let limitation = e.limitations.iter().find(|l| l.code == INCOMPLETE_CODE)?;
     let code = code_text(e)?;
     let function = field(e, "function").unwrap_or("unknown");
     let address = field(e, "entry").unwrap_or("unknown");
     let binary = e.subject.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown");
     let engine = field(e, "engine").unwrap_or(e.environment.engine.as_str());
-    let text = format!(
-        "// Function: {}\n// Address: {}\n// Binary: {}\n// Engine: {}\n// Limitation: {}: {}\n\n{}\n",
-        one_line(function),
-        one_line(address),
-        one_line(binary),
-        one_line(engine),
-        one_line(&limitation.code),
-        one_line(&limitation.message),
-        code
-    );
+    let mut text =
+        format!("// Function: {}\n// Address: {}\n// Binary: {}\n// Engine: {}\n", one_line(function), one_line(address), one_line(binary), one_line(engine),);
+    if let Some(l) = e.limitations.iter().find(|l| l.code == INCOMPLETE_CODE) {
+        text.push_str(&format!("// Limitation: {}: {}\n", one_line(&l.code), one_line(&l.message)));
+    }
+    text.push('\n');
+    text.push_str(code);
+    text.push('\n');
     Some(PseudoCFile { file_name: file_name(address, function), text })
+}
+
+/// One file per exportable evidence, in the order given, with names de-duplicated.
+fn files_for(evidences: &[Evidence]) -> Vec<PseudoCFile> {
+    let mut seen = std::collections::HashSet::new();
+    evidences.iter().filter_map(build).filter(|f| seen.insert(f.file_name.clone())).collect()
 }
 
 fn write_to(folder: &Path, file: &PseudoCFile) -> Result<PathBuf, String> {
@@ -113,25 +123,78 @@ fn write_new(folder: &Path, file: &PseudoCFile, write: impl Fn(&mut std::fs::Fil
     }
 }
 
-/// Ask for a folder, then write this partial pseudo-C result there.
+/// Ask for a folder, then write this pseudo-C result there.
 pub fn start(app: &mut CraftApp, e: &Evidence) {
     if let Some(file) = build(e) {
-        app.pending_pseudo_c_export = Some(file);
+        app.pending_pseudo_c_export = Some(vec![file]);
         app.pick(crate::Pick::ExportPseudoC);
     }
 }
 
-/// The folder was picked: write the pending file and say where it went.
+/// Ask for one folder, then write every pseudo-C result of `evidences` there.
+pub fn start_all(app: &mut CraftApp, evidences: &[Evidence]) {
+    let files = files_for(evidences);
+    if !files.is_empty() {
+        app.pending_pseudo_c_export = Some(files);
+        app.pick(crate::Pick::ExportPseudoC);
+    }
+}
+
+/// Keep this folder for the next export so its dialog opens there.
+fn remember(app: &mut CraftApp, folder: &Path) {
+    if app.settings.pseudo_c_dir.as_deref() != Some(folder) {
+        app.settings.pseudo_c_dir = Some(folder.to_path_buf());
+        app.settings_changed();
+    }
+}
+
+/// The folder was picked: write the pending file(s) and say where they went.
 pub fn finish(app: &mut CraftApp, folder: &Path) {
-    let Some(file) = app.pending_pseudo_c_export.take() else { return };
-    match write_to(folder, &file) {
-        Ok(path) => {
-            app.toast(format!("{} {}", tr("Saved"), path.display()), false);
-            app.log(false, format!("Wrote pseudo-C to {}", path.display()));
+    let Some(files) = app.pending_pseudo_c_export.take() else { return };
+    if files.len() == 1 {
+        let file = &files[0];
+        match write_to(folder, file) {
+            Ok(path) => {
+                app.toast(format!("{} {}", tr("Saved"), path.display()), false);
+                app.log(false, format!("Wrote pseudo-C to {}", path.display()));
+                remember(app, folder);
+                app.state.toast_folder = Some(folder.to_path_buf());
+            }
+            Err(why) => {
+                app.toast(trf("The pseudo-C could not be written: {why}", &[("why", &why)]), true);
+                app.log(true, format!("Writing pseudo-C failed: {why}"));
+            }
         }
-        Err(why) => {
-            app.toast(trf("The pseudo-C could not be written: {why}", &[("why", &why)]), true);
-            app.log(true, format!("Writing pseudo-C failed: {why}"));
+        return;
+    }
+    let (mut wrote, mut failed) = (0usize, 0usize);
+    let mut first_err: Option<String> = None;
+    for file in &files {
+        match write_to(folder, file) {
+            Ok(path) => {
+                wrote += 1;
+                app.log(false, format!("Wrote pseudo-C to {}", path.display()));
+            }
+            Err(why) => {
+                failed += 1;
+                first_err.get_or_insert_with(|| why.clone());
+                app.log(true, format!("Writing pseudo-C failed: {why}"));
+            }
+        }
+    }
+    if wrote > 0 {
+        remember(app, folder);
+    }
+    match first_err {
+        None => {
+            let dir = folder.display().to_string();
+            let n = wrote.to_string();
+            app.toast(trf("Wrote {n} pseudo-C files to {dir}", &[("n", &n), ("dir", &dir)]), false);
+            app.state.toast_folder = Some(folder.to_path_buf());
+        }
+        Some(why) => {
+            let (w, f) = (wrote.to_string(), failed.to_string());
+            app.toast(trf("{wrote} pseudo-C files written; {failed} failed: {why}", &[("wrote", &w), ("failed", &f), ("why", &why)]), true);
         }
     }
 }
@@ -175,13 +238,25 @@ mod tests {
     }
 
     #[test]
-    fn only_a_cut_pseudo_c_with_text_can_be_written() {
-        let complete = evidence(Vec::new(), Some("int f(void) { return 0; }"));
-        assert!(!can_write(&complete));
-        assert!(build(&complete).is_none());
+    fn only_a_pseudo_c_with_text_can_be_written() {
         let cut_without_text = evidence(vec![Limitation::new(INCOMPLETE_CODE, "cut")], None);
         assert!(!can_write(&cut_without_text));
         assert!(build(&cut_without_text).is_none());
+        let no_text = evidence(Vec::new(), None);
+        assert!(!can_write(&no_text));
+        assert!(build(&no_text).is_none());
+    }
+
+    #[test]
+    fn a_complete_pseudo_c_writes_a_file_without_a_limitation_line() {
+        let code = "int f(void) {\n    return 0;\n}";
+        let e = evidence(Vec::new(), Some(code));
+        assert!(can_write(&e));
+        let file = build(&e).expect("a complete result builds a file");
+        assert_eq!(file.file_name, "140001760_long_chain.c");
+        let expected_header = "// Function: long_chain\n// Address: 0x140001760\n// Binary: long.exe\n// Engine: zword\n\n";
+        assert!(!file.text.contains("// Limitation:"), "{}", file.text);
+        assert_eq!(file.text, format!("{expected_header}{code}\n"));
     }
 
     #[test]
@@ -241,6 +316,54 @@ mod tests {
         assert!(why.contains("No space left on device"), "{why}");
         assert!(!expected.exists(), "the partial file is removed");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "nothing is left in the folder");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn all_the_ledger_files_go_to_one_folder_and_a_second_run_gets_new_names() {
+        let root = std::env::temp_dir().join(format!("ca-pseudo-export-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut a = evidence(Vec::new(), Some("int a(void) { return 1; }"));
+        a.result["function"] = json!("alpha");
+        let mut b = evidence(vec![Limitation::new(INCOMPLETE_CODE, "cut")], Some("int b(void) { return 2; }"));
+        b.result["function"] = json!("beta");
+        b.result["entry"] = json!("0x140002000");
+        // A duplicate of the same function is written once, and an evidence with no text is skipped.
+        let duplicate = a.clone();
+        let empty = evidence(Vec::new(), None);
+        let files = files_for(&[a, b, duplicate, empty]);
+        let names: Vec<&str> = files.iter().map(|f| f.file_name.as_str()).collect();
+        assert_eq!(names, vec!["140001760_alpha.c", "140002000_beta.c"]);
+        for f in &files {
+            write_to(&root, f).unwrap();
+        }
+        for f in &files {
+            write_to(&root, f).unwrap();
+        }
+        let mut written: Vec<String> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        written.sort();
+        assert_eq!(written, vec!["140001760_alpha.c", "140001760_alpha_2.c", "140002000_beta.c", "140002000_beta_2.c"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_very_long_folder_path_still_writes_the_file() {
+        let root = std::env::temp_dir().join(format!("ca-pseudo-export-long-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // Nested folders push the full path well past the old 260-character Windows limit.
+        let mut deep = root.clone();
+        for i in 0..8 {
+            deep = deep.join(format!("folder_{i:02}_with_a_long_enough_name"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let e = evidence(Vec::new(), Some("int f(void) { return 0; }"));
+        let file = build(&e).unwrap();
+        let result = write_to(&deep, &file);
+        let path = result.unwrap_or_else(|why| panic!("long path failed: {why}"));
+        assert_eq!(path, deep.join(&file.file_name));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file.text);
+        assert!(path.as_os_str().len() > 260, "the path is longer than 260 characters");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

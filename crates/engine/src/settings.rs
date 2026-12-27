@@ -203,6 +203,8 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// Where new projects are created; `None` = `Documents/Craft Anything`.
     pub projects_dir: Option<PathBuf>,
+    /// Folder last used to write pseudo-C files; the next export dialog opens there.
+    pub pseudo_c_dir: Option<PathBuf>,
     /// More places projects are listed from: folders of projects, or projects started in a folder
     /// the person picked (added when they start one there).
     pub project_folders: Vec<PathBuf>,
@@ -501,6 +503,7 @@ impl Default for Settings {
             check_for_updates: true,
             recent: Vec::new(),
             projects_dir: None,
+            pseudo_c_dir: None,
             project_folders: Vec::new(),
             existing_files: None,
             assets: AssetSettings::default(),

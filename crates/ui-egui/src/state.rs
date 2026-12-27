@@ -491,6 +491,9 @@ pub struct UiState {
     /// Newest last: (text, is an error). Confirmations go after a few seconds; errors stay until
     /// dismissed, so a later message never hides one.
     pub toasts: Vec<(String, bool)>,
+    /// Folder of the last saved export; its confirmation toast shows an "Open the folder" button.
+    #[serde(skip)]
+    pub toast_folder: Option<PathBuf>,
     pub make: MakeDraft,
     /// The open project's activity.
     pub feed: Vec<FeedItem>,
@@ -733,6 +736,7 @@ impl Default for UiState {
             modal: None,
             url_input: String::new(),
             toasts: Vec::new(),
+            toast_folder: None,
             make: MakeDraft::default(),
             feed: Vec::new(),
             project_input: String::new(),

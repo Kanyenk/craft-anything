@@ -268,3 +268,6 @@ Ghidra is ready. Deep mode uses Zword first, with Ghidra as the fallback.
 Write the pseudo-C to a folder…
 Choose a folder for the pseudo-C
 The pseudo-C could not be written: {why}
+Write all the pseudo-C to a folder…
+Wrote {n} pseudo-C files to {dir}
+{wrote} pseudo-C files written; {failed} failed: {why}

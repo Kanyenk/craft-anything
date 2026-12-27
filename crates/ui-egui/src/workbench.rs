@@ -1026,6 +1026,11 @@ fn ledger(app: &mut CraftApp, ui: &mut Ui) {
         widgets::empty_state(ui, "shield-check", "No evidence yet", "Every finding is saved here with how sure we are.");
         return;
     }
+    if crate::pseudo_c_export::all_button(ui, &app.view.ledger) {
+        let evidences = app.view.ledger.clone();
+        crate::pseudo_c_export::start_all(app, &evidences);
+    }
+    ui.add_space(theme::space::XS);
     let mut pick = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         if !app.view.findings.is_empty() {
