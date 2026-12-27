@@ -27,6 +27,8 @@ pub mod native_formats;
 pub mod native_function;
 pub mod native_listing;
 pub mod native_workflows;
+// Evidence bundles exported by REA (rea-agents): import, list and read them in this session.
+pub mod rea_tools;
 pub mod report_tools;
 pub mod session_tools;
 // Shared input helpers for the built-in format tools.
@@ -143,6 +145,7 @@ pub fn all() -> Vec<crate::ToolSpec> {
     v.extend(application_tools::specs());
     v.extend(investigation_tools::specs());
     v.extend(report_tools::specs());
+    v.extend(rea_tools::specs());
     v.extend(native_listing::specs());
     v.extend(native_function::specs());
     v.extend(native_annotate::specs());
