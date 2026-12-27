@@ -216,6 +216,9 @@ pub fn ledger_row(ui: &mut Ui, e: &Evidence, selected: bool) -> bool {
                 ui.label(RichText::new(nice_operation(&e.operation)).font(theme::medium(theme::CAPTION)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(tr(crate::theme::confidence_label(Some(e.confidence)))).size(theme::TINY).color(col));
+                    if craft_anything_engine::tools::rea_tools::is_rea_evidence(e) {
+                        widgets::pill(ui, "REA", t.accent_ink, t.accent_soft);
+                    }
                 });
             });
             ui.add(
