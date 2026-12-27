@@ -296,6 +296,7 @@ fn history(app: &mut CraftApp, ui: &mut Ui, dense: bool, pad: f32, max_w: f32) {
                     match a {
                         ChatAction::Consent(id, ans) => app.answer_consent(&id, ans),
                         ChatAction::OpenLog(path) => app.open_log(&path),
+                        ChatAction::ExportPseudoC(e) => crate::pseudo_c_export::start(app, &e),
                         ChatAction::AddBrain => {
                             app.state.settings_open = true;
                             app.state.settings_tab = crate::state::SettingsTab::Ai;
@@ -441,6 +442,7 @@ enum ChatAction {
     Consent(String, ConsentAnswer),
     AddBrain,
     OpenLog(std::path::PathBuf),
+    ExportPseudoC(Box<craft_anything_engine::evidence::Evidence>),
 }
 
 /// The side of a message's copy button.
@@ -546,7 +548,9 @@ fn item_ui(ui: &mut Ui, item: &ChatItem, beginner: bool, dense: bool, open: bool
             });
             if let Some(e) = evidence {
                 ui.add_space(theme::space::XS);
-                evidence_ui::proof_card(ui, e, dense, false);
+                if evidence_ui::proof_card(ui, e, dense, false) {
+                    actions.push(ChatAction::ExportPseudoC(e.clone()));
+                }
             }
         }
         ChatItem::Proof { intro, evidence } => {
@@ -554,7 +558,9 @@ fn item_ui(ui: &mut Ui, item: &ChatItem, beginner: bool, dense: bool, open: bool
                 ui.label(RichText::new(intro).color(t.text_dim));
                 ui.add_space(theme::space::XS);
             }
-            evidence_ui::proof_card(ui, evidence, dense, open);
+            if evidence_ui::proof_card(ui, evidence, dense, open) {
+                actions.push(ChatAction::ExportPseudoC(evidence.clone()));
+            }
         }
         ChatItem::Consent { call_id, title, explanation, answer, .. } => {
             egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.5, t.warning)).corner_radius(t.r_lg()).inner_margin(theme::pad::CARD).show(ui, |ui| {
