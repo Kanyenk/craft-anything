@@ -1391,6 +1391,9 @@ Write a readable report	Écrire un rapport lisible
 Write comment	Écrire un commentaire
 Write inline comment	Écrire un commentaire en ligne
 Write pseudo-C to a folder	Écrire du pseudo-C dans un dossier
+Write the pseudo-C to a folder…	Écrire le pseudo-C dans un dossier…
+Choose a folder for the pseudo-C	Choisir un dossier pour le pseudo-C
+The pseudo-C could not be written: {why}	Le pseudo-C n'a pas pu être écrit : {why}
 Write the brief	Rédiger le brief
 Write the handoff	Rédiger la passation
 Wrote {what} to {}	{what} écrit dans {}

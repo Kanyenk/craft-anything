@@ -679,6 +679,9 @@ fn tool_view(app: &mut CraftApp, ui: &mut Ui, tab: CenterTab) {
                 widgets::confidence_badge(ui, Some(e.confidence));
                 ui.add(egui::Label::new(RichText::new(&e.summary).color(Tokens::get(ui.ctx()).text_dim)).wrap());
             });
+            if crate::pseudo_c_export::button(ui, &e) {
+                crate::pseudo_c_export::start(app, &e);
+            }
             ui.add_space(theme::space::SM);
             render_result(ui, &e.result, tab);
         }
@@ -903,8 +906,8 @@ fn result_view(app: &mut CraftApp, ui: &mut Ui) {
         (Some(Fill::Value(v)), None) => {
             egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| json_tree(ui, "result", &v, 0));
         }
-        (_, Some(e)) => evidence_view(ui, &e, &t),
-        (Some(Fill::Ready(e)), None) => evidence_view(ui, &e, &t),
+        (_, Some(e)) => evidence_view(app, ui, &e, &t),
+        (Some(Fill::Ready(e)), None) => evidence_view(app, ui, &e, &t),
         _ => widgets::empty_state(
             ui,
             "clipboard-list",
@@ -914,16 +917,20 @@ fn result_view(app: &mut CraftApp, ui: &mut Ui) {
     }
 }
 
-fn evidence_view(ui: &mut Ui, e: &craft_anything_engine::evidence::Evidence, t: &Tokens) {
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        evidence_ui::proof_card(ui, e, true, false);
+fn evidence_view(app: &mut CraftApp, ui: &mut Ui, e: &craft_anything_engine::evidence::Evidence, t: &Tokens) {
+    let export = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let export = evidence_ui::proof_card(ui, e, true, false);
         ui.add_space(theme::space::MD);
         if let Some(code) = code_text(&e.result) {
             code_view(ui, code, t);
         } else {
             json_tree(ui, "result", &e.result, 0);
         }
+        export
     });
+    if export.inner {
+        crate::pseudo_c_export::start(app, e);
+    }
 }
 
 fn right(app: &mut CraftApp, ui: &mut Ui) {

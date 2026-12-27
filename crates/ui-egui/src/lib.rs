@@ -36,6 +36,7 @@ pub mod paste;
 pub mod pins;
 pub mod project;
 pub mod prompt_box;
+mod pseudo_c_export;
 pub mod raw_view;
 pub mod report;
 mod requests_ui;
@@ -421,6 +422,8 @@ pub enum Pick {
     SavePicture,
     /// The program an agent app runs ([`CraftApp::picking_program_for`] says which).
     AgentProgram,
+    /// The folder where a partial Zword pseudo-C result is written.
+    ExportPseudoC,
 }
 
 /// One open target, as the UI shows it.
@@ -599,6 +602,8 @@ pub struct CraftApp {
     model_save_jobs: std::collections::BTreeMap<String, u64>,
     /// The agent app whose program the file dialog is choosing.
     pub picking_program_for: Option<String>,
+    /// The readable file waiting for its folder from [`Pick::ExportPseudoC`].
+    pending_pseudo_c_export: Option<pseudo_c_export::PseudoCFile>,
     /// Claude Code folders being typed in Settings → AI, by AI, until they're saved.
     pub folder_inputs: std::collections::BTreeMap<String, String>,
     /// The backend the person chose to build with (Settings → AI), if any.
@@ -855,6 +860,7 @@ impl CraftApp {
             model_tuning: Default::default(),
             model_save_jobs: Default::default(),
             picking_program_for: None,
+            pending_pseudo_c_export: None,
             folder_inputs: Default::default(),
             builder: None,
             extractor: None,
@@ -1705,6 +1711,7 @@ impl CraftApp {
                 Pick::GameFolder => pollster::block_on(d.set_title(tr("Pick the game's folder")).pick_folder()),
                 Pick::SavePicture => pollster::block_on(d.set_title(tr("Save the picture")).add_filter("PNG", &["png"]).set_file_name(&suggested).save_file()),
                 Pick::AgentProgram => pollster::block_on(d.set_title(tr("Where is the program?")).pick_file()),
+                Pick::ExportPseudoC => pollster::block_on(d.set_title(tr("Choose a folder for the pseudo-C")).pick_folder()),
                 Pick::Pictures | Pick::Attach => None,
             };
             Ok(Done::Picked { pick, path: handle.map(|h| h.path().to_path_buf()) })
@@ -2595,6 +2602,9 @@ impl CraftApp {
                 }
             },
             Done::Picked { pick, path } => {
+                if path.is_none() && pick == Pick::ExportPseudoC {
+                    self.pending_pseudo_c_export = None;
+                }
                 if let Some(path) = path {
                     match pick {
                         Pick::OpenFile | Pick::OpenFolder => self.open_path_with(path, self.state.screen != Screen::Workbench),
@@ -2619,6 +2629,7 @@ impl CraftApp {
                         Pick::ExtraProjectsDir => self.add_project_folder(path),
                         Pick::GameFolder => game_files::folder_picked(self, path),
                         Pick::SavePicture => game_files::save_to(self, path),
+                        Pick::ExportPseudoC => pseudo_c_export::finish(self, &path),
                         Pick::AgentProgram => {
                             if let Some(name) = self.picking_program_for.take() {
                                 self.set_agent_program(&name, Some(path.display().to_string()));
