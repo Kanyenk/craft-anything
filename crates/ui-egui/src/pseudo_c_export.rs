@@ -82,6 +82,12 @@ pub(crate) fn build(e: &Evidence) -> Option<PseudoCFile> {
 }
 
 fn write_to(folder: &Path, file: &PseudoCFile) -> Result<PathBuf, String> {
+    write_new(folder, file, |out, bytes| out.write_all(bytes))
+}
+
+/// Create the next free file and fill it through `write`.
+/// A failed write removes the new file, so no empty or partial file is left behind.
+fn write_new(folder: &Path, file: &PseudoCFile, write: impl Fn(&mut std::fs::File, &[u8]) -> std::io::Result<()>) -> Result<PathBuf, String> {
     let (stem, ext) = file.file_name.rsplit_once('.').unwrap_or((file.file_name.as_str(), ""));
     let mut n = 1u32;
     loop {
@@ -93,7 +99,12 @@ fn write_to(folder: &Path, file: &PseudoCFile) -> Result<PathBuf, String> {
         let path = folder.join(name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut out) => {
-                out.write_all(file.text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+                let written = write(&mut out, file.text.as_bytes());
+                drop(out);
+                if let Err(e) = written {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("{}: {e}", path.display()));
+                }
                 return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
@@ -209,6 +220,27 @@ mod tests {
         assert_eq!(second, root.join("140001760_long_chain_2.c"));
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "old content");
         assert_eq!(std::fs::read_to_string(&second).unwrap(), file.text);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_partial_file_and_names_path_and_error() {
+        let root = std::env::temp_dir().join(format!("ca-pseudo-export-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let e = evidence(vec![Limitation::new(INCOMPLETE_CODE, "pseudocode output limit reached")], Some("int f(void) { return 0; }"));
+        let file = build(&e).unwrap();
+        let expected = root.join(&file.file_name);
+        // Simulate a disk that fills up after a few bytes.
+        let result = write_new(&root, &file, |out, bytes| {
+            out.write_all(&bytes[..5])?;
+            Err(std::io::Error::other("No space left on device"))
+        });
+        let why = result.unwrap_err();
+        assert!(why.contains(&expected.display().to_string()), "{why}");
+        assert!(why.contains("No space left on device"), "{why}");
+        assert!(!expected.exists(), "the partial file is removed");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "nothing is left in the folder");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
