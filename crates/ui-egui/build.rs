@@ -9,6 +9,19 @@
 //! fonts are embedded: for a bad path, and for no `CRAFT_FONTS_DIR` at all. A build that was asked
 //! for the fonts never quietly ships without them.
 //!
+//! Windows only: embed the shared Windows manifest (`assets/windows.manifest`, also embedded in
+//! `craft-anything.exe` by `apps/craft-anything/build.rs`) into ui-egui's test and example
+//! binaries. The manifest asks for Common-Controls v6, which provides the `TaskDialog` and
+//! `TaskDialogIndirect` entry points that `winsafe` (used by `craft-update` and `craft-window`)
+//! can import from `comctl32.dll`; those exist only in v6, which Windows loads only for a binary
+//! whose manifest asks for it. `cargo test -p craft-anything-ui-egui` links its own executables,
+//! which otherwise carry only the toolchain's default manifest (MinGW's `default-manifest.o`,
+//! added by GCC's specs): the loader found no `TaskDialog` in the v5 DLL and stopped with
+//! `0xc0000139` (STATUS_ENTRYPOINT_NOT_FOUND) before the first test. MSVC test executables
+//! dropped the unused import when this was measured (their imports had no `comctl32.dll`) and
+//! started without the manifest; both toolchains embed it anyway, so neither depends on that
+//! linker choice.
+//!
 //! `tests/craft_fonts_build.rs` reads this file as a module to test [`plan`].
 
 use std::ffi::OsString;
@@ -31,12 +44,41 @@ fn main() {
     if let Some(error) = &plan.error {
         println!("cargo::error={error}");
     }
+    embed_windows_manifest();
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
     let out = out_dir.join("craft_fonts.rs");
     if let Err(e) = std::fs::write(&out, &plan.source) {
         println!("cargo::error=writing {}: {e}", out.display());
     }
     join_catalogs(&PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default()).join("src/i18n"), &out_dir.join("i18n"));
+}
+
+/// The one Windows application manifest: Common-Controls v6, `asInvoker` and `longPathAware`.
+/// `apps/craft-anything/build.rs` embeds the same file into `craft-anything.exe`; the path is
+/// relative to this package's root, like the app's icons.
+const WINDOWS_MANIFEST: &str = "../../assets/windows.manifest";
+
+/// Embeds the shared Windows manifest ([`WINDOWS_MANIFEST`]) into ui-egui's own Windows link
+/// targets (its unit-test and integration-test executables and examples), so they can start on
+/// Windows. MinGW test binaries import `TaskDialog` from `comctl32.dll` and need the manifest;
+/// MSVC test binaries imported none when checked, so it is defensive there. A missing resource
+/// compiler is a warning, unless `CRAFT_ANYTHING_REQUIRE_WINRES` is set, as in the app build
+/// scripts; MinGW test binaries would then fail to start with `0xc0000139`.
+fn embed_windows_manifest() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    println!("cargo::rerun-if-changed={WINDOWS_MANIFEST}");
+    println!("cargo::rerun-if-env-changed=CRAFT_ANYTHING_REQUIRE_WINRES");
+    let mut res = winresource::WindowsResource::new();
+    res.set_manifest_file(WINDOWS_MANIFEST);
+    if let Err(e) = res.compile() {
+        if std::env::var_os("CRAFT_ANYTHING_REQUIRE_WINRES").is_some() {
+            println!("cargo::error=embedding the Common-Controls v6 manifest failed (ui-egui's Windows test binaries need it to start): {e}");
+            return;
+        }
+        println!("cargo:warning=ui-egui's Windows test binaries were built without the Common-Controls v6 manifest and may fail to start: {e}");
+    }
 }
 
 /// Joins each language's catalog files (`src/i18n/<code>/*.tsv`, in name order) into

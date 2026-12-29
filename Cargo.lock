@@ -1724,6 +1724,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+ "winresource",
 ]
 
 [[package]]
