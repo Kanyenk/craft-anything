@@ -1348,7 +1348,9 @@ default = "Claude Code"
         let path = dir.path().join("config.toml");
         Settings::default().save_to(&path).unwrap();
         let before = std::fs::read(&path).unwrap();
-        let other = craft_anything_platform::fs::lock_exclusive(&save_lock_path(&path), Duration::ZERO, None).unwrap();
+        // A child process forked by another test while the save held its lock keeps the inherited
+        // handle open a moment, so take the lock with a bounded wait instead of no wait at all.
+        let other = craft_anything_platform::fs::lock_exclusive(&save_lock_path(&path), Duration::from_secs(5), None).unwrap();
         let mut s = Settings::load_from(&path);
         s.language = "de".into();
         let started = std::time::Instant::now();
