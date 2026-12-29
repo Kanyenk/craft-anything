@@ -786,6 +786,7 @@ Open it	Открыть
 Open log	Открыть журнал
 Open one of the files inside it to see its bytes.	Откройте один из файлов внутри, чтобы увидеть его байты.
 Open questions	Открытые вопросы
+Open question	Открыто
 Open something	Открыть что-нибудь
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	Сначала откройте что-нибудь: перетащите файл или приложение сюда или выберите «Просто заглянуть внутрь» в «Новый проект». Тогда я смогу заглянуть внутрь.
 Open something to start	Откройте что-нибудь, чтобы начать
@@ -1542,6 +1543,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	Остановить анализ
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	Ghidra остаётся выключенной для этого проекта до вашего следующего запроса, который начнёт анализ заново. До тех пор декомпиляцию выполняет встроенный движок.
 Stop Ghidra's analysis	Остановить анализ Ghidra
+
+# REA evidence
+Import REA evidence	Импортировать доказательства REA
+REA	REA
+REA evidence	Доказательства REA
+REA evidence so far	Доказательства REA на данный момент
+Read REA evidence	Читать доказательства REA
+From the REA record	Из записи REA
+Original resolution: {value}	Исходное разрешение: {value}
+Resolution evidence: {ids}	Доказательства разрешения: {ids}
+Required authority: {value}	Требуемые полномочия: {value}
+Relation: {value}	Связь: {value}
+Whole REA record	Полная запись REA
+Imported from REA: {operation} ({provider}).	Импортировано из REA: {operation} ({provider}).
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.

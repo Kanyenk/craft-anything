@@ -45,6 +45,14 @@ pub struct Unknown {
     pub evidence_against: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
+    /// The original record when this unknown was imported from a REA bundle, kept whole so REA
+    /// fields that Craft Anything has no place for stay available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_record: Option<serde_json::Value>,
+    /// Every revision the REA bundle held for this unknown, in revision order, when it held more
+    /// than one, so older REA revisions stay available too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_revisions: Option<Vec<serde_json::Value>>,
 }
 
 impl Unknown {
@@ -65,6 +73,8 @@ impl Unknown {
             evidence_for: Vec::new(),
             evidence_against: Vec::new(),
             resolution: None,
+            imported_record: None,
+            imported_revisions: None,
         }
     }
 

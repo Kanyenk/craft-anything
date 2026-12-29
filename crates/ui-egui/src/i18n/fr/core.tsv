@@ -552,6 +552,7 @@ Open in the workbench	Ouvrir dans l'établi
 The full toolset, evidence and logs.	Tous les outils, les preuves et les journaux.
 Open the folder	Ouvrir le dossier
 Open questions	Questions ouvertes
+Open question	Ouverte
 and {n} more	et {n} de plus
 Answer any of them in a message below.	Répondez à l'une d'elles dans un message ci-dessous.
 Progress	Progression
@@ -1536,6 +1537,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	Arrêter l'analyse
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	Ghidra reste arrêté pour ce projet jusqu'à votre prochaine demande, qui relance l'analyse depuis le début. D'ici là, la décompilation utilise le moteur intégré.
 Stop Ghidra's analysis	Arrêter l'analyse de Ghidra
+
+# REA evidence
+Import REA evidence	Importer des preuves REA
+REA	REA
+REA evidence	Preuves REA
+REA evidence so far	Preuves REA à ce stade
+Read REA evidence	Lire les preuves REA
+From the REA record	D'après l'enregistrement REA
+Original resolution: {value}	Résolution d'origine : {value}
+Resolution evidence: {ids}	Preuves de la résolution : {ids}
+Required authority: {value}	Autorité requise : {value}
+Relation: {value}	Relation : {value}
+Whole REA record	Enregistrement REA complet
+Imported from REA: {operation} ({provider}).	Importé depuis REA : {operation} ({provider}).
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.

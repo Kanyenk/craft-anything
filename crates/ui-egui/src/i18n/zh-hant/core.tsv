@@ -796,6 +796,7 @@ Open it	開啟
 Open log	開啟記錄
 Open one of the files inside it to see its bytes.	開啟其中一個檔案，查看其位元組。
 Open questions	待解問題
+Open question	待解
 Open something	開啟內容
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	請先開啟內容：將檔案或應用程式拖到這裡，或在新增專案中選擇「只查看內部」。然後我就能查看其內部內容。
 Open something to start	開啟內容以開始
@@ -1542,6 +1543,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	停止分析
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	在你下一次提出請求之前，此專案不再使用 Ghidra；下一次請求會從頭重新開始分析。在此之前，反編譯使用內建引擎。
 Stop Ghidra's analysis	停止 Ghidra 的分析
+
+# REA evidence
+Import REA evidence	匯入 REA 證據
+REA	REA
+REA evidence	REA 證據
+REA evidence so far	目前的 REA 證據
+Read REA evidence	讀取 REA 證據
+From the REA record	來自 REA 紀錄
+Original resolution: {value}	原始解決結果：{value}
+Resolution evidence: {ids}	解決證據：{ids}
+Required authority: {value}	所需依據：{value}
+Relation: {value}	關係：{value}
+Whole REA record	完整 REA 紀錄
+Imported from REA: {operation} ({provider}).	從 REA 匯入：{operation}（{provider}）。
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.

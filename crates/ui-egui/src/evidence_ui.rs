@@ -33,8 +33,9 @@ pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) {
             });
         });
         ui.add_space(theme::space::XS);
-        if !e.summary.is_empty() {
-            ui.label(RichText::new(&e.summary).size(if dense { theme::SMALL } else { theme::BODY }));
+        let summary = display_summary(e);
+        if !summary.is_empty() {
+            ui.label(RichText::new(summary).size(if dense { theme::SMALL } else { theme::BODY }));
         }
         let id = ui.scope_id().with(("proof", &e.id));
         egui::CollapsingHeader::new(RichText::new(tr("Show me the proof")).color(t.accent_ink).font(theme::medium(theme::SMALL)))
@@ -45,6 +46,29 @@ pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) {
                 details(ui, e, &t);
             });
     });
+}
+
+/// The summary shown for `e`. Imported REA records were stored with an English summary; it is
+/// rebuilt in the interface language from the imported record, and the stored summary is not
+/// changed.
+pub(crate) fn display_summary(e: &Evidence) -> String {
+    if craft_anything_engine::tools::rea_tools::is_rea_evidence(e) {
+        let operation = e.result.get("operation").and_then(Value::as_str).unwrap_or_default();
+        let provider = e.result.get("provider").and_then(|p| p.get("name")).and_then(Value::as_str).unwrap_or_default();
+        if !operation.is_empty() && !provider.is_empty() {
+            return crate::i18n::trf("Imported from REA: {operation} ({provider}).", &[("operation", operation), ("provider", provider)]);
+        }
+    }
+    e.summary.clone()
+}
+
+/// Code-like text of one evidence result. Imported REA records keep their original record under
+/// `result` and name their origin in `source`; that word is not source code.
+pub(crate) fn evidence_code_text(e: &Evidence) -> Option<&str> {
+    if craft_anything_engine::tools::rea_tools::is_rea_evidence(e) {
+        return None;
+    }
+    crate::workbench::code_text(&e.result)
 }
 
 fn details(ui: &mut Ui, e: &Evidence, t: &Tokens) {
@@ -97,7 +121,7 @@ fn details(ui: &mut Ui, e: &Evidence, t: &Tokens) {
         }
     });
     ui.add_space(theme::space::SM);
-    if let Some(code) = crate::workbench::code_text(&e.result) {
+    if let Some(code) = evidence_code_text(e) {
         widgets::caption(ui, "The code");
         egui::Frame::new().fill(t.code_bg).corner_radius(t.r()).inner_margin(theme::pad::PANEL).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -223,7 +247,7 @@ pub fn ledger_row(ui: &mut Ui, e: &Evidence, selected: bool) -> bool {
             });
             ui.add(
                 egui::Label::new(
-                    RichText::new(truncate(&e.summary, 160)).size(theme::CAPTION).line_height(Some(theme::leading(theme::CAPTION))).color(t.text_dim),
+                    RichText::new(truncate(&display_summary(e), 160)).size(theme::CAPTION).line_height(Some(theme::leading(theme::CAPTION))).color(t.text_dim),
                 )
                 .wrap(),
             );
@@ -247,5 +271,47 @@ mod tests {
         assert_eq!(nice_operation("native_strings_browse"), "Native strings browse");
         assert_eq!(nice_operation(""), "");
         assert_eq!(truncate("héllo", 2), "hé…");
+    }
+
+    fn built(operation: &str, result: Value, engine: &str) -> Evidence {
+        let mut ev = craft_anything_engine::evidence::EvidenceBuilder::new(
+            operation,
+            craft_anything_engine::evidence::Subject::default(),
+            craft_anything_engine::evidence::Environment::builtin(true),
+        )
+        .result(result)
+        .build()
+        .unwrap();
+        ev.environment.engine = engine.into();
+        ev
+    }
+
+    #[test]
+    fn rea_summary_is_shown_translated_without_changing_the_record() {
+        let mut rea = built(
+            "inspect_native_exports",
+            serde_json::json!({"source": "rea", "operation": "inspect_native_exports", "provider": {"name": "rea"}, "record": {}}),
+            "rea",
+        );
+        let stored = "Imported from REA: inspect_native_exports (rea).";
+        rea.summary = stored.into();
+        crate::i18n::set_language("fr");
+        let shown = display_summary(&rea);
+        crate::i18n::set_language("en");
+        assert_eq!(shown, "Importé depuis REA : inspect_native_exports (rea).");
+        assert_eq!(rea.summary, stored);
+        let mut plain = built("native_strings_browse", serde_json::json!({}), "builtin");
+        plain.summary = "Plain summary.".into();
+        assert_eq!(display_summary(&plain), "Plain summary.");
+    }
+
+    #[test]
+    fn rea_imports_are_not_source_code() {
+        let rea = built("inspect_native_exports", serde_json::json!({"source": "rea", "record": {}}), "rea");
+        assert!(evidence_code_text(&rea).is_none());
+        let plain = built("native_strings_browse", serde_json::json!({"source": "int main(void) { return 0; }"}), "builtin");
+        assert_eq!(evidence_code_text(&plain), Some("int main(void) { return 0; }"));
+        let code = built("native_function_pseudocode", serde_json::json!({"pseudo_c": "int f(void) { return 1; }"}), "builtin");
+        assert_eq!(evidence_code_text(&code), Some("int f(void) { return 1; }"));
     }
 }

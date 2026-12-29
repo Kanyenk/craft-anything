@@ -796,6 +796,7 @@ Open it	Aprilo
 Open log	Apri il registro
 Open one of the files inside it to see its bytes.	Apri uno dei file che contiene per vederne i byte.
 Open questions	Domande aperte
+Open question	Aperta
 Open something	Apri qualcosa
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	Prima apri qualcosa: trascina qui un file o un'app, oppure scegli «Guarda solo dentro» in Nuovo progetto. Poi posso guardare dentro.
 Open something to start	Apri qualcosa per iniziare
@@ -1544,6 +1545,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	Ferma l'analisi
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	Ghidra resta spento per questo progetto fino alla tua prossima richiesta, che riavvia l'analisi dall'inizio. Fino ad allora la decompilazione usa il motore integrato.
 Stop Ghidra's analysis	Ferma l'analisi di Ghidra
+
+# REA evidence
+Import REA evidence	Importa le prove REA
+REA	REA
+REA evidence	Prove REA
+REA evidence so far	Prove REA finora
+Read REA evidence	Leggi le prove REA
+From the REA record	Dalla registrazione REA
+Original resolution: {value}	Risoluzione originale: {value}
+Resolution evidence: {ids}	Prove della risoluzione: {ids}
+Required authority: {value}	Autorità richiesta: {value}
+Relation: {value}	Relazione: {value}
+Whole REA record	Registrazione REA completa
+Imported from REA: {operation} ({provider}).	Importato da REA: {operation} ({provider}).
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.

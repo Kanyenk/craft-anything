@@ -147,7 +147,38 @@ fn chinese_startup_language_menu_and_saved_selection() {
     i18n::set_language("unsupported-locale");
     assert_eq!(i18n::language(), "en");
     assert_eq!(i18n::tr("Settings"), "Settings");
+    french_unknown_status_labels(temp.path());
     builder_replacement_notices(temp.path());
+}
+
+/// The French Unknowns tab uses an adjective for the status, while the Open command and buttons
+/// keep the verb. Run here, never in parallel with the other locale checks.
+fn french_unknown_status_labels(dir: &Path) {
+    use craft_anything_engine::evidence::{Severity, Unknown, UnknownStatus};
+    use craft_anything_ui_egui::state::{RightTab, Screen};
+
+    let settings = Settings { mode: Mode::Experienced, first_run_done: true, language: "fr".into(), ..Default::default() };
+    let mut h = harness(settings, &dir.join("fr-unknowns"));
+    h.run_steps(3);
+    assert_eq!(i18n::language(), "fr");
+    let open = Unknown::new("Question ouverte ?", "native", Severity::Low);
+    let mut resolved = Unknown::new("Question résolue ?", "native", Severity::Medium);
+    resolved.status = UnknownStatus::Resolved;
+    resolved.resolution = Some("Settled.".into());
+    let app = h.state_mut();
+    app.state.settings_open = false;
+    app.state.screen = Screen::Workbench;
+    app.state.right = RightTab::Unknowns;
+    app.view.active = None;
+    app.view.unknowns = vec![open, resolved];
+    h.run_steps(3);
+
+    h.get_by_label("Ouverte");
+    h.get_by_label("Résolu");
+    assert!(h.query_by_label("Ouvrir").is_none(), "the status must not read like the Open command");
+    h.get_by_label("Ouvrir…");
+    h.get_by_label("Ouvrir un fichier…");
+    i18n::set_language("en");
 }
 
 /// Run alongside the other locale checks in this test, never concurrently with them.

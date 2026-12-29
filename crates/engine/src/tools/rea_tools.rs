@@ -44,7 +44,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             id: REA_IMPORT_TOOL,
             title: "Import REA evidence",
-            summary: "Import an evidence bundle exported by REA (rea-agents, export_evidence_bundle) into this session, so findings and reports can cite its records. Reads format revision 2, keeps each original record unchanged, preserves limitations and locations, and records REA's open questions as unknowns. REA's 'observed' confidence becomes 'worked it out' here; the original value stays in the record. Importing the same bundle again adds nothing.",
+            summary: "Import an evidence bundle exported by REA (rea-agents, export_evidence_bundle) into this session, so findings and reports can cite its records. Reads format revision 2 bundles and unversioned bundles from older REA releases (6.7 and earlier). Keeps each original record unchanged, preserves limitations and locations, and records REA's open questions as unknowns with their original REA record. REA's 'observed' confidence becomes 'worked it out' here; the original value stays in the record. Importing the same bundle again adds nothing.",
             beginner: "Load the proofs REA made into this investigation.",
             toolset: Toolset::Rea,
             effects: Effects::MUTATES_SESSION,
@@ -135,7 +135,8 @@ struct ReaProvider {
 #[derive(Debug, Deserialize)]
 struct ReaRecord {
     evidence_id: String,
-    evidence_format: u64,
+    #[serde(default)]
+    evidence_format: Option<u64>,
     subject: Value,
     provider: ReaProvider,
     #[serde(default)]
@@ -193,6 +194,40 @@ fn first_revision() -> u64 {
 
 // ---- import ----
 
+/// Which REA bundle shape a file uses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReaFormat {
+    /// REA evidence format revision 2: `evidence_format: 2` on the bundle and on every record;
+    /// a subject is `{identity: {...}, name, local_path}`.
+    Format2,
+    /// REA 6.7 and earlier (re-a-private's snapshot): no `evidence_format` anywhere, the bundle
+    /// has the seven REA sections, a subject may be null, and a file subject is
+    /// `{name, format, digest: {sha256}, local_path}`.
+    Legacy,
+}
+
+/// The seven sections every unversioned REA bundle has (REA's strict bundle schema).
+const REA_BUNDLE_KEYS: [&str; 7] = ["artifacts", "captures", "environments", "providers", "records", "scenarios", "unknowns"];
+
+/// The bundle's shape: format 2 when it declares `evidence_format`, else an older REA bundle.
+fn bundle_format(obj: &Map<String, Value>) -> Result<ReaFormat, ToolError> {
+    if let Some(format) = obj.get("evidence_format") {
+        check_format(format)?;
+        return Ok(ReaFormat::Format2);
+    }
+    for key in REA_BUNDLE_KEYS {
+        match obj.get(key) {
+            Some(Value::Array(_)) => {}
+            Some(_) => return Err(ToolError::invalid(format!("not a REA evidence bundle: {key} is not an array"))),
+            None => return Err(ToolError::invalid(format!("not a REA evidence bundle: no evidence_format and no {key} section"))),
+        }
+    }
+    if let Some(extra) = obj.keys().find(|k| !REA_BUNDLE_KEYS.contains(&k.as_str())) {
+        return Err(ToolError::invalid(format!("not a REA evidence bundle: unexpected field {extra:?}")));
+    }
+    Ok(ReaFormat::Legacy)
+}
+
 /// Byte cap for one import: 64 MiB by default; `max_bytes` can raise it up to the hard ceiling.
 fn import_cap(max_bytes: Option<u64>) -> Result<u64, ToolError> {
     match max_bytes {
@@ -231,14 +266,14 @@ fn rea_bundle_import(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Too
             return Err(ToolError::invalid("not a REA evidence bundle: no records array"));
         }
     };
-    check_format(obj.get("evidence_format"))?;
+    let format = bundle_format(obj)?;
 
     // Convert every record and unknown first. One bad entry refuses the whole bundle, so a
     // broken bundle writes nothing.
     let mut prepared: Vec<(String, Evidence)> = Vec::with_capacity(records_v.len());
     let mut seen = BTreeSet::new();
     for (i, rv) in records_v.iter().enumerate() {
-        let (rea_id, ev) = convert_record(i, rv)?;
+        let (rea_id, ev) = convert_record(i, rv, format)?;
         if !seen.insert(rea_id.clone()) {
             return Err(ToolError::invalid(format!("record {i}: duplicate evidence_id {rea_id}")));
         }
@@ -253,7 +288,7 @@ fn rea_bundle_import(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Too
     if let Some(uv) = obj.get("unknowns") {
         let arr = uv.as_array().ok_or_else(|| ToolError::invalid("not a REA evidence bundle: unknowns is not an array"))?;
         for head in rea_unknown_heads(arr)? {
-            unknowns.push(convert_unknown(&head, &id_map)?);
+            unknowns.push(convert_unknown(head, &id_map)?);
         }
     }
     let bundle_records = prepared.len();
@@ -306,13 +341,13 @@ fn rea_bundle_import(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Too
     })))
 }
 
-fn check_format(format: Option<&Value>) -> Result<(), ToolError> {
+fn check_format(format: &Value) -> Result<(), ToolError> {
     let label = match format {
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Null) | None => "missing".to_string(),
-        Some(other) => other.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Null => "null".to_string(),
+        other => other.to_string(),
     };
-    if format.and_then(Value::as_u64) == Some(REA_FORMAT) {
+    if format.as_u64() == Some(REA_FORMAT) {
         return Ok(());
     }
     Err(ToolError::new(ErrorCode::NotSupported, format!("unsupported REA evidence format {label}: this importer reads format {REA_FORMAT}")).with_remediation(
@@ -320,17 +355,25 @@ fn check_format(format: Option<&Value>) -> Result<(), ToolError> {
     ))
 }
 
-fn convert_record(index: usize, raw: &Value) -> Result<(String, Evidence), ToolError> {
+fn convert_record(index: usize, raw: &Value, format: ReaFormat) -> Result<(String, Evidence), ToolError> {
     let at = |msg: String| ToolError::invalid(format!("record {index}: {msg}"));
     let r: ReaRecord = serde_json::from_value(raw.clone()).map_err(|e| at(e.to_string()))?;
-    if r.evidence_format != REA_FORMAT {
-        return Err(ToolError::new(
-            ErrorCode::NotSupported,
-            format!("record {index}: unsupported REA evidence format {}: this importer reads format {REA_FORMAT}", r.evidence_format),
-        )
-        .with_remediation(
-            "Keep the original export and open it with a REA reader that supports its format, or export with a REA release that writes format 2.",
-        ));
+    match (format, r.evidence_format) {
+        (ReaFormat::Format2, Some(REA_FORMAT)) => {}
+        (ReaFormat::Format2, Some(other)) => {
+            return Err(ToolError::new(
+                ErrorCode::NotSupported,
+                format!("record {index}: unsupported REA evidence format {other}: this importer reads format {REA_FORMAT}"),
+            )
+            .with_remediation(
+                "Keep the original export and open it with a REA reader that supports its format, or export with a REA release that writes format 2.",
+            ));
+        }
+        (ReaFormat::Format2, None) => return Err(at(format!("evidence_format is missing; a format {REA_FORMAT} bundle needs it on every record"))),
+        (ReaFormat::Legacy, None) => {}
+        (ReaFormat::Legacy, Some(other)) => {
+            return Err(at(format!("record has evidence_format {other} but the bundle has none; export the bundle again with REA")));
+        }
     }
     let id = &r.evidence_id;
     if !is_evidence_id(id) {
@@ -359,7 +402,13 @@ fn convert_record(index: usize, raw: &Value) -> Result<(String, Evidence), ToolE
         "analyst-inference" => Authority::Reasoning,
         other => return Err(at(format!("{id}: unknown authority {other:?}"))),
     };
-    let subject = convert_subject(&r.subject).ok_or_else(|| at(format!("{id}: subject needs an identity object with a kind or a format")))?;
+    let subject = convert_subject(&r.subject, format).ok_or_else(|| {
+        let what = match format {
+            ReaFormat::Format2 => "subject needs an identity object with a kind or a format",
+            ReaFormat::Legacy => "subject needs a format and a digest sha256 (or null)",
+        };
+        at(format!("{id}: {what}"))
+    })?;
     let mut locations = Vec::with_capacity(r.locations.len());
     for (i, l) in r.locations.iter().enumerate() {
         let loc = convert_location(l).map_err(|m| at(format!("{id}: location {i}: {m}")))?;
@@ -390,17 +439,36 @@ fn convert_record(index: usize, raw: &Value) -> Result<(String, Evidence), ToolE
     Ok((r.evidence_id, ev))
 }
 
-fn convert_subject(v: &Value) -> Option<Subject> {
-    let identity = v.get("identity")?.as_object()?;
-    let kind = identity.get("format").and_then(Value::as_str).filter(|s| !s.is_empty()).or_else(|| identity.get("kind").and_then(Value::as_str))?;
-    let sha256 = identity.get("sha256").and_then(Value::as_str).map(str::to_string);
-    let name = v
-        .get("name")
+fn convert_subject(v: &Value, format: ReaFormat) -> Option<Subject> {
+    match format {
+        ReaFormat::Format2 => {
+            let identity = v.get("identity")?.as_object()?;
+            let kind = identity.get("format").and_then(Value::as_str).filter(|s| !s.is_empty()).or_else(|| identity.get("kind").and_then(Value::as_str))?;
+            let sha256 = identity.get("sha256").and_then(Value::as_str).map(str::to_string);
+            let name = subject_name(v);
+            Some(Subject { kind: kind.to_string(), sha256, name })
+        }
+        ReaFormat::Legacy => {
+            if v.is_null() {
+                // REA records without an artifact (the residual-unknown registry's own mutation
+                // records) have no subject.
+                return Some(Subject { kind: "unknown".to_string(), sha256: None, name: None });
+            }
+            let o = v.as_object()?;
+            let kind = o.get("format").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+            let sha256 = o.get("digest").and_then(|d| d.get("sha256")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)?;
+            let name = subject_name(v);
+            Some(Subject { kind: kind.to_string(), sha256: Some(sha256), name })
+        }
+    }
+}
+
+fn subject_name(v: &Value) -> Option<String> {
+    v.get("name")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| v.get("local_path").and_then(Value::as_str).and_then(file_name));
-    Some(Subject { kind: kind.to_string(), sha256, name })
+        .or_else(|| v.get("local_path").and_then(Value::as_str).and_then(file_name))
 }
 
 fn file_name(path: &str) -> Option<String> {
@@ -441,24 +509,44 @@ fn convert_environment(provider: &ReaProvider, rea_env: &Value) -> Environment {
 
 // ---- unknowns ----
 
-fn rea_unknown_heads(arr: &[Value]) -> Result<Vec<ReaUnknown>, ToolError> {
-    let mut by_id: BTreeMap<String, ReaUnknown> = BTreeMap::new();
+/// One unknown from the bundle: its newest revision, the original record of that revision, and
+/// every revision the bundle held for it (in revision order).
+struct ReaUnknownHead {
+    parsed: ReaUnknown,
+    raw: Value,
+    history: Vec<Value>,
+}
+
+/// The newest revision of each unknown, with its original REA record kept whole.
+fn rea_unknown_heads(arr: &[Value]) -> Result<Vec<ReaUnknownHead>, ToolError> {
+    let mut heads: BTreeMap<String, ReaUnknown> = BTreeMap::new();
+    let mut revisions: BTreeMap<String, Vec<(u64, Value)>> = BTreeMap::new();
     for (i, v) in arr.iter().enumerate() {
         let u: ReaUnknown = serde_json::from_value(v.clone()).map_err(|e| ToolError::invalid(format!("unknown {i}: {e}")))?;
         if u.unknown_id.trim().is_empty() {
             return Err(ToolError::invalid(format!("unknown {i}: unknown_id is empty")));
         }
-        match by_id.get(&u.unknown_id) {
+        revisions.entry(u.unknown_id.clone()).or_default().push((u.revision, v.clone()));
+        match heads.get(&u.unknown_id) {
             Some(prev) if prev.revision > u.revision => {}
             _ => {
-                by_id.insert(u.unknown_id.clone(), u);
+                heads.insert(u.unknown_id.clone(), u);
             }
         }
     }
-    Ok(by_id.into_values().collect())
+    let mut out = Vec::with_capacity(heads.len());
+    for (id, parsed) in heads {
+        let mut revs = revisions.remove(&id).unwrap_or_default();
+        revs.sort_by_key(|(rev, _)| *rev);
+        let raw = revs.iter().rev().find(|(rev, _)| *rev == parsed.revision).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
+        let history: Vec<Value> = revs.into_iter().map(|(_, v)| v).collect();
+        out.push(ReaUnknownHead { parsed, raw, history });
+    }
+    Ok(out)
 }
 
-fn convert_unknown(r: &ReaUnknown, ids: &BTreeMap<String, String>) -> Result<Unknown, ToolError> {
+fn convert_unknown(head: ReaUnknownHead, ids: &BTreeMap<String, String>) -> Result<Unknown, ToolError> {
+    let r = &head.parsed;
     let at = |msg: String| ToolError::invalid(format!("unknown {}: {msg}", r.unknown_id));
     if r.question.trim().is_empty() {
         return Err(at("question is empty".into()));
@@ -502,35 +590,20 @@ fn convert_unknown(r: &ReaUnknown, ids: &BTreeMap<String, String>) -> Result<Unk
         })
         .collect();
     u.resolution = rationale;
+    // Keep REA's full record (revision and scope digests, required authority, relationships,
+    // mutation evidence ids, ...): Craft Anything's unknown has no field for those.
+    u.imported_record = Some(head.raw);
+    if head.history.len() > 1 {
+        u.imported_revisions = Some(head.history);
+    }
     Ok(u)
 }
 
 fn resolution_of(v: &Value) -> Result<(Option<String>, Vec<String>), ToolError> {
-    if v.is_null() {
+    let Some(res) = ImportedResolution::parse(v)? else {
         return Ok((None, Vec::new()));
-    }
-    let o = v.as_object().ok_or_else(|| ToolError::invalid("resolution is not an object"))?;
-    let rationale = o.get("rationale").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-    // REA says how a question closed: verified, withdrawn or out-of-scope. Keep that word, so a
-    // withdrawn question does not read as proven.
-    let disposition = o.get("disposition").and_then(Value::as_str).unwrap_or("verified");
-    let rationale = match (disposition, rationale) {
-        ("verified", r) => r.map(str::to_string),
-        (d, Some(r)) => Some(format!("REA resolution ({d}): {r}")),
-        (d, None) => Some(format!("REA resolution: {d}")),
     };
-    let mut ids = Vec::new();
-    match o.get("evidence_ids") {
-        None | Some(Value::Null) => {}
-        Some(Value::Array(arr)) => {
-            for x in arr {
-                let s = x.as_str().ok_or_else(|| ToolError::invalid("resolution evidence id is not a string"))?;
-                ids.push(s.to_string());
-            }
-        }
-        Some(_) => return Err(ToolError::invalid("resolution evidence_ids is not an array")),
-    }
-    Ok((rationale, ids))
+    Ok((res.imported_text(), res.evidence_ids))
 }
 
 /// Replaces REA evidence ids with the Craft Anything ids of the imported records.
@@ -544,6 +617,127 @@ fn mapped(ids: &[String], map: &BTreeMap<String, String>) -> Vec<String> {
         }
     }
     out
+}
+
+// ---- imported unknown details ----
+
+/// REA's own resolution of an imported question: how it closed and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedResolution {
+    /// `verified`, `withdrawn` or `out-of-scope`.
+    pub disposition: String,
+    pub rationale: Option<String>,
+    /// REA evidence ids cited by the resolution.
+    pub evidence_ids: Vec<String>,
+}
+
+impl ImportedResolution {
+    /// Read REA's `resolution` value: `Ok(None)` when it is null. The one parser for the import
+    /// and for the views, so both agree on what a resolution is.
+    pub fn parse(v: &Value) -> Result<Option<ImportedResolution>, ToolError> {
+        if v.is_null() {
+            return Ok(None);
+        }
+        let o = v.as_object().ok_or_else(|| ToolError::invalid("resolution is not an object"))?;
+        let text = |k: &str| o.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        // REA says how a question closed: verified, withdrawn or out-of-scope. Keep that word,
+        // so a withdrawn question does not read as proven.
+        let disposition = text("disposition").unwrap_or_else(|| "verified".to_string());
+        let mut evidence_ids = Vec::new();
+        match o.get("evidence_ids") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(arr)) => {
+                for x in arr {
+                    let s = x.as_str().ok_or_else(|| ToolError::invalid("resolution evidence id is not a string"))?;
+                    evidence_ids.push(s.to_string());
+                }
+            }
+            Some(_) => return Err(ToolError::invalid("resolution evidence_ids is not an array")),
+        }
+        Ok(Some(ImportedResolution { disposition, rationale: text("rationale"), evidence_ids }))
+    }
+
+    /// `withdrawn — The export table alone cannot say …` (the disposition alone when REA gave
+    /// no rationale).
+    pub fn label(&self) -> String {
+        match &self.rationale {
+            Some(r) if !r.is_empty() => format!("{} — {r}", self.disposition),
+            _ => self.disposition.clone(),
+        }
+    }
+
+    /// The text the import writes into the unknown's `resolution`, so a view can tell whether
+    /// that field adds anything to the original REA resolution.
+    pub fn imported_text(&self) -> Option<String> {
+        match (self.disposition.as_str(), self.rationale.as_deref()) {
+            ("verified", Some(r)) => Some(r.to_string()),
+            ("verified", None) => None,
+            (d, Some(r)) => Some(format!("REA resolution ({d}): {r}")),
+            (d, None) => Some(format!("REA resolution: {d}")),
+        }
+    }
+}
+
+/// A relation from one REA unknown to another: its type and the other unknown id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedRelation {
+    pub kind: String,
+    pub unknown_id: String,
+}
+
+impl ImportedRelation {
+    /// `related-to unk_…` (just the id when REA gave no type).
+    pub fn label(&self) -> String {
+        if self.kind.is_empty() { self.unknown_id.clone() } else { format!("{} {}", self.kind, self.unknown_id) }
+    }
+}
+
+/// The REA fields of an unknown imported from a REA bundle that Craft Anything keeps but has
+/// no field for: REA's original resolution, the authority a settling record needs, and its
+/// relations to other questions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportedUnknownDetails {
+    pub resolution: Option<ImportedResolution>,
+    pub required_authority: Option<String>,
+    pub relationships: Vec<ImportedRelation>,
+}
+
+impl ImportedUnknownDetails {
+    /// True when the REA record has none of the details shown for an unknown.
+    pub fn is_empty(&self) -> bool {
+        self.resolution.is_none() && self.required_authority.is_none() && self.relationships.is_empty()
+    }
+
+    /// True when the unknown's `resolution` is only the text the import derived from the
+    /// original REA resolution, so showing the REA line already shows it.
+    pub fn covers_resolution(&self, resolution: Option<&str>) -> bool {
+        match (resolution, self.resolution.as_ref().and_then(ImportedResolution::imported_text)) {
+            (Some(ca), Some(rea)) => ca.trim() == rea.trim(),
+            _ => false,
+        }
+    }
+}
+
+/// Read the REA details of an unknown imported from a REA bundle, or `None` when the unknown
+/// has no imported record.
+pub fn imported_unknown_details(u: &Unknown) -> Option<ImportedUnknownDetails> {
+    let record = u.imported_record.as_ref()?.as_object()?;
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    // A resolution REA's parser would refuse is not shown; the raw record still keeps it.
+    let resolution = record.get("resolution").and_then(|v| ImportedResolution::parse(v).ok().flatten());
+    let relationships = record
+        .get("relationships")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| {
+                    let o = v.as_object()?;
+                    Some(ImportedRelation { kind: text(o.get("type")).unwrap_or_default(), unknown_id: text(o.get("unknown_id"))? })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(ImportedUnknownDetails { resolution, required_authority: text(record.get("required_authority")), relationships })
 }
 
 // ---- list and view ----
@@ -885,6 +1079,25 @@ mod tests {
         let mut no_record_format = sample_bundle();
         no_record_format["records"][0].as_object_mut().unwrap().remove("evidence_format");
         cases.push(("record format missing", no_record_format.to_string(), ErrorCode::BadInput));
+        // An unversioned bundle is read as the older REA shape, and must look like one.
+        let mut legacy_with_format_record = sample_bundle();
+        legacy_with_format_record.as_object_mut().unwrap().remove("evidence_format");
+        cases.push(("record format in unversioned bundle", legacy_with_format_record.to_string(), ErrorCode::BadInput));
+        let mut unversioned_foreign = sample_bundle();
+        unversioned_foreign.as_object_mut().unwrap().remove("evidence_format");
+        unversioned_foreign["extra"] = json!(1);
+        cases.push(("unversioned bundle with an extra field", unversioned_foreign.to_string(), ErrorCode::BadInput));
+        let mut unversioned_missing_section = sample_bundle();
+        unversioned_missing_section.as_object_mut().unwrap().remove("evidence_format");
+        unversioned_missing_section.as_object_mut().unwrap().remove("captures");
+        cases.push(("unversioned bundle missing a section", unversioned_missing_section.to_string(), ErrorCode::BadInput));
+        let mut legacy_bad_subject = sample_bundle();
+        legacy_bad_subject.as_object_mut().unwrap().remove("evidence_format");
+        for r in legacy_bad_subject["records"].as_array_mut().unwrap() {
+            r.as_object_mut().unwrap().remove("evidence_format");
+        }
+        legacy_bad_subject["records"][0]["subject"] = json!({"name": "target.exe", "format": "pe", "local_path": "C:/tmp/target.exe"});
+        cases.push(("legacy subject without digest", legacy_bad_subject.to_string(), ErrorCode::BadInput));
         for (name, text, code) in cases {
             let path = dir.path().join(format!("{}.json", name.replace(' ', "-")));
             std::fs::write(&path, text).unwrap();
@@ -1017,6 +1230,233 @@ mod tests {
         let r = call(&e, REA_IMPORT_TOOL, json!({"path": path}));
         assert_eq!(r["result"]["unknowns_existing"], 1);
         assert_eq!(r["result"]["unknowns_updated"], 0);
+    }
+
+    /// A real bundle exported by REA's `export_evidence_bundle` tool from the re-a-private
+    /// snapshot (rea-agents 6.7.0): two `inspect_native_exports` records and three residual-unknown
+    /// registry mutations, with one withdrawn resolution. This REA predates `evidence_format`:
+    /// the bundle has its seven sections only, subjects are `{name, format, digest, local_path}`
+    /// or null, and unknowns carry revision digests, requirements, relationships and mutation ids.
+    const REAL_PRIVATE_BUNDLE: &str = include_str!("../../tests/fixtures/rea/rea-private-export.json");
+    const REAL_OPEN_UNKNOWN: &str = "unk_90d63a63d61eb13704203644380253ae091337a0f640116fcb818ddbc6280be7";
+    const REAL_RESOLVED_UNKNOWN: &str = "unk_cc0dec65a30d60c7b177e242b5d43ce7f168bf2b56965fc7c97ce73ba081e378";
+
+    #[test]
+    fn imports_a_real_bundle_exported_by_the_private_rea() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rea-private-export.json");
+        std::fs::write(&path, REAL_PRIVATE_BUNDLE).unwrap();
+        let bundle: Value = serde_json::from_str(REAL_PRIVATE_BUNDLE).unwrap();
+        let e = Engine::new(crate::testing::session());
+        let r = call(&e, REA_IMPORT_TOOL, json!({"path": path}));
+        assert_eq!(r["result"]["imported"], 5, "{r}");
+        assert_eq!(r["result"]["bundle_records"], 5);
+        assert_eq!(r["result"]["already_present"], 0);
+        assert_eq!(r["result"]["unknowns_added"], 2, "{r}");
+        let s = e.session();
+        // Every original record is kept unchanged in its wrapper.
+        for raw in bundle["records"].as_array().unwrap() {
+            let rea_id = raw["evidence_id"].as_str().unwrap();
+            let ev = s.ledger().find(|x| is_rea_evidence(x) && x.result["evidence_id"] == rea_id).expect("imported record");
+            assert_eq!(ev.result["source"], "rea");
+            assert_eq!(&ev.result["record"], raw);
+            assert!(ev.carries_target_content);
+        }
+        // An artifact record: the legacy subject {name, format, digest:{sha256}, local_path}.
+        let exports: Vec<&Evidence> = s.ledger().filter(|x| x.operation == "inspect_native_exports").collect();
+        assert_eq!(exports.len(), 2);
+        let version = exports.iter().find(|x| x.subject.name.as_deref() == Some("version.dll")).expect("version.dll record");
+        assert_eq!(version.subject.kind, "pe");
+        assert_eq!(version.subject.sha256.as_deref(), Some("cea99f212af557a9613150c5509631403ed0f05f5d9a06ac42039bd59b40e39a"));
+        assert_eq!(version.confidence, Confidence::Derived, "REA observed is capped");
+        assert_eq!(version.authority, Authority::OriginalFiles);
+        assert_eq!(version.limitations.len(), 2);
+        assert_eq!(version.locations, vec![Location::new("path", "C:/Windows/System32/version.dll")]);
+        // The registry's mutation records have a null subject: they import without an artifact.
+        let registry: Vec<&Evidence> = s.ledger().filter(|x| x.result["provider"]["id"] == "rea-unknown-registry").collect();
+        assert_eq!(registry.len(), 3);
+        for ev in &registry {
+            assert_eq!(ev.subject, Subject { kind: "unknown".into(), sha256: None, name: None });
+            assert_eq!(ev.confidence, Confidence::Derived);
+            assert_eq!(ev.authority, Authority::Reasoning);
+            assert_eq!(ev.limitations.len(), 2);
+        }
+        // Unknowns: newest revision of each question, REA id kept, everything kept in rea_record.
+        assert_eq!(s.unknowns().count(), 2);
+        let resolved = s.unknown(REAL_RESOLVED_UNKNOWN).expect("resolved unknown");
+        assert_eq!(resolved.revision, 2);
+        assert_eq!(resolved.status, UnknownStatus::Resolved);
+        assert_eq!(resolved.resolution.as_deref(), Some("REA resolution (withdrawn): The export table alone cannot say which function resolves strings."));
+        assert_eq!(resolved.probes, vec!["inspect_native_exports: list exported names".to_string()]);
+        assert_eq!(resolved.evidence_for.len(), 1, "supporting evidence mapped to the Craft Anything id");
+        let raw_resolved = resolved.imported_record.as_ref().expect("original REA record");
+        assert_eq!(raw_resolved["revision"], 2);
+        assert_eq!(raw_resolved["resolution"]["disposition"], "withdrawn");
+        assert!(raw_resolved["revision_digest"].is_string());
+        let revs = resolved.imported_revisions.as_ref().expect("every REA revision kept");
+        assert_eq!(revs.len(), 2);
+        assert_eq!(revs[0]["revision"], 1);
+        assert_eq!(revs[0]["status"], "open");
+        assert!(revs[0]["resolution"].is_null());
+        assert_eq!(revs[1]["revision"], 2);
+        assert_eq!(revs[1]["resolution"]["disposition"], "withdrawn");
+        let open = s.unknown(REAL_OPEN_UNKNOWN).expect("open unknown");
+        assert_eq!(open.revision, 1);
+        assert_eq!(open.status, UnknownStatus::Open);
+        assert_eq!(open.evidence_for.len(), 1);
+        assert!(open.imported_revisions.is_none(), "one revision in the bundle means no separate history list");
+        let raw = open.imported_record.as_ref().expect("original REA record");
+        assert_eq!(raw["required_authority"], "shipped-artifact");
+        assert_eq!(raw["required_confidence"], "derived");
+        assert_eq!(raw["relationships"][0]["type"], "related-to");
+        assert_eq!(raw["relationships"][0]["unknown_id"], REAL_RESOLVED_UNKNOWN);
+        assert_eq!(raw["mutation_evidence_ids"].as_array().unwrap().len(), 1);
+        assert!(raw["revision_digest"].is_string());
+        assert!(raw["scope_digest"].is_null());
+        drop(s);
+        // A second import adds nothing.
+        let again = call(&e, REA_IMPORT_TOOL, json!({"path": path}));
+        assert_eq!(again["result"]["imported"], 0, "{again}");
+        assert_eq!(again["result"]["already_present"], 5);
+        assert_eq!(again["result"]["unknowns_existing"], 2);
+        assert_eq!(e.session().ledger_len(), 5);
+        // The session's own export keeps the original REA unknown record.
+        let out = dir.path().join("ca-export.json");
+        call(&e, "core_evidence_export", json!({"path": out}));
+        let exported: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        let exported_open = exported["unknowns"].as_array().unwrap().iter().find(|u| u["id"] == REAL_OPEN_UNKNOWN).expect("exported unknown");
+        assert_eq!(exported_open["imported_record"]["relationships"][0]["unknown_id"], REAL_RESOLVED_UNKNOWN);
+        assert_eq!(exported_open["imported_record"]["mutation_evidence_ids"].as_array().unwrap().len(), 1);
+        let exported_resolved = exported["unknowns"].as_array().unwrap().iter().find(|u| u["id"] == REAL_RESOLVED_UNKNOWN).expect("exported resolved unknown");
+        assert_eq!(exported_resolved["imported_revisions"].as_array().unwrap().len(), 2);
+        // Another session loads that Craft Anything bundle back, keeping the REA records and history.
+        let other = Engine::new(crate::testing::session());
+        let imported = call(&other, "core_evidence_import", json!({"path": out}));
+        assert_eq!(imported["result"]["imported"], 5, "{imported}");
+        assert_eq!(imported["result"]["unknowns_added"], 2, "{imported}");
+        assert_eq!(imported["result"]["rejected"], json!([]));
+        let s2 = other.session();
+        let restored = s2.unknown(REAL_RESOLVED_UNKNOWN).expect("imported unknown");
+        assert_eq!(restored.imported_revisions.as_ref().expect("history")[0]["revision"], 1);
+        assert_eq!(restored.imported_record.as_ref().expect("record")["resolution"]["disposition"], "withdrawn");
+    }
+
+    /// A real format 2 bundle exported by current REA (rea-agents 7.1.0, upstream main) from
+    /// the same observations: `evidence_format: 2` on the bundle and every record, subjects with
+    /// an `identity` object (or an `unknown` identity without an artifact), and the same
+    /// residual-unknown records.
+    const REAL_FORMAT2_BUNDLE: &str = include_str!("../../tests/fixtures/rea/rea-format2-export.json");
+
+    #[test]
+    fn imports_a_real_format_2_bundle_exported_by_rea() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rea-format2-export.json");
+        std::fs::write(&path, REAL_FORMAT2_BUNDLE).unwrap();
+        let bundle: Value = serde_json::from_str(REAL_FORMAT2_BUNDLE).unwrap();
+        assert_eq!(bundle["evidence_format"], 2);
+        let e = Engine::new(crate::testing::session());
+        let r = call(&e, REA_IMPORT_TOOL, json!({"path": path}));
+        assert_eq!(r["result"]["imported"], 5, "{r}");
+        assert_eq!(r["result"]["unknowns_added"], 2, "{r}");
+        let s = e.session();
+        for raw in bundle["records"].as_array().unwrap() {
+            assert_eq!(raw["evidence_format"], 2);
+            let rea_id = raw["evidence_id"].as_str().unwrap();
+            let ev = s.ledger().find(|x| is_rea_evidence(x) && x.result["evidence_id"] == rea_id).expect("imported record");
+            assert_eq!(&ev.result["record"], raw);
+            assert!(ev.carries_target_content);
+        }
+        let exports: Vec<&Evidence> = s.ledger().filter(|x| x.operation == "inspect_native_exports").collect();
+        assert_eq!(exports.len(), 2);
+        let version = exports.iter().find(|x| x.subject.name.as_deref() == Some("version.dll")).expect("version.dll record");
+        assert_eq!(version.subject.kind, "pe");
+        assert_eq!(version.subject.sha256.as_deref(), Some("cea99f212af557a9613150c5509631403ed0f05f5d9a06ac42039bd59b40e39a"));
+        assert_eq!(version.confidence, Confidence::Derived);
+        assert_eq!(version.authority, Authority::OriginalFiles);
+        assert_eq!(version.limitations.len(), 2);
+        assert_eq!(version.locations, vec![Location::new("path", "C:/Windows/System32/version.dll")]);
+        // A format 2 record without an artifact has an `unknown` identity and no name or path.
+        let registry: Vec<&Evidence> = s.ledger().filter(|x| x.result["provider"]["id"] == "rea-unknown-registry").collect();
+        assert_eq!(registry.len(), 3);
+        for ev in &registry {
+            assert_eq!(ev.subject, Subject { kind: "unknown".into(), sha256: None, name: None });
+            assert_eq!(ev.confidence, Confidence::Derived);
+            assert_eq!(ev.authority, Authority::Reasoning);
+            assert_eq!(ev.limitations.len(), 1);
+        }
+        assert_eq!(s.unknowns().count(), 2);
+        let resolved = s.unknown(REAL_RESOLVED_UNKNOWN).expect("resolved unknown");
+        assert_eq!(resolved.revision, 2);
+        assert_eq!(resolved.status, UnknownStatus::Resolved);
+        assert_eq!(resolved.resolution.as_deref(), Some("REA resolution (withdrawn): The export table alone cannot say which function resolves strings."));
+        assert_eq!(resolved.evidence_for.len(), 1);
+        assert_eq!(resolved.imported_record.as_ref().expect("original REA record")["resolution"]["disposition"], "withdrawn");
+        assert_eq!(resolved.imported_revisions.as_ref().expect("REA history")[0]["revision"], 1);
+        let open = s.unknown(REAL_OPEN_UNKNOWN).expect("open unknown");
+        assert_eq!(open.revision, 1);
+        assert_eq!(open.status, UnknownStatus::Open);
+        assert_eq!(open.imported_record.as_ref().expect("original REA record")["required_authority"], "shipped-artifact");
+        assert_eq!(open.imported_record.as_ref().expect("original REA record")["relationships"][0]["unknown_id"], REAL_RESOLVED_UNKNOWN);
+        assert!(open.imported_revisions.is_none());
+        drop(s);
+        let again = call(&e, REA_IMPORT_TOOL, json!({"path": path}));
+        assert_eq!(again["result"]["imported"], 0, "{again}");
+        assert_eq!(again["result"]["already_present"], 5);
+        assert_eq!(again["result"]["unknowns_existing"], 2);
+    }
+
+    #[test]
+    fn reads_the_rea_details_of_an_imported_unknown_for_display() {
+        let mut u = Unknown::new("Which API builds the checksum?", "native", Severity::Medium);
+        assert!(imported_unknown_details(&u).is_none(), "a plain unknown has no REA details");
+        // The parser used by the import and by the views: null, defaults and bad shapes.
+        assert_eq!(ImportedResolution::parse(&Value::Null).unwrap(), None);
+        assert!(ImportedResolution::parse(&json!("withdrawn")).is_err());
+        let spaced = ImportedResolution::parse(&json!({"disposition": "  ", "rationale": "  "})).unwrap().unwrap();
+        assert_eq!(spaced.disposition, "verified");
+        assert_eq!(spaced.rationale, None);
+        assert_eq!(spaced.imported_text(), None);
+        assert_eq!(ImportedResolution::parse(&json!({"evidence_ids": ["ev_aa", 7]})).unwrap_err().message, "resolution evidence id is not a string");
+        assert_eq!(ImportedResolution::parse(&json!({"evidence_ids": "ev_aa"})).unwrap_err().message, "resolution evidence_ids is not an array");
+        u.imported_record = Some(json!({
+            "resolution": {"disposition": "verified", "rationale": "  Decompiled checksum().  ", "evidence_ids": ["ev_aa"]},
+            "required_authority": "shipped-artifact",
+            "relationships": [{"type": "depends-on", "unknown_id": "unk_other"}, {"type": "related-to"}, {"unknown_id": "unk_plain"}],
+            "scope_digest": "kept in the raw record only"
+        }));
+        let d = imported_unknown_details(&u).expect("REA details");
+        assert!(!d.is_empty());
+        let r = d.resolution.as_ref().expect("resolution");
+        assert_eq!(r.disposition, "verified");
+        assert_eq!(r.rationale.as_deref(), Some("Decompiled checksum()."));
+        assert_eq!(r.evidence_ids, vec!["ev_aa".to_string()]);
+        assert_eq!(r.label(), "verified — Decompiled checksum().");
+        assert_eq!(r.imported_text().as_deref(), Some("Decompiled checksum()."));
+        assert_eq!(d.required_authority.as_deref(), Some("shipped-artifact"));
+        assert_eq!(
+            d.relationships,
+            [
+                ImportedRelation { kind: "depends-on".into(), unknown_id: "unk_other".into() },
+                ImportedRelation { kind: String::new(), unknown_id: "unk_plain".into() }
+            ]
+        );
+        assert_eq!(d.relationships[0].label(), "depends-on unk_other");
+        assert_eq!(d.relationships[1].label(), "unk_plain");
+        assert!(!d.covers_resolution(None));
+        // A withdrawn resolution with the text the import wrote is shown once, by the REA line.
+        let mut w = Unknown::new("Which exported function resolves version strings?", "native", Severity::Medium);
+        w.status = UnknownStatus::Resolved;
+        w.resolution = Some("REA resolution (withdrawn): The export table alone cannot say which function resolves strings.".into());
+        w.imported_record = Some(json!({
+            "resolution": {"disposition": "withdrawn", "rationale": "The export table alone cannot say which function resolves strings.", "evidence_ids": []},
+            "required_authority": null,
+            "relationships": []
+        }));
+        let wd = imported_unknown_details(&w).unwrap();
+        let wr = wd.resolution.as_ref().unwrap();
+        assert_eq!(wr.label(), "withdrawn — The export table alone cannot say which function resolves strings.");
+        assert!(wd.covers_resolution(w.resolution.as_deref()));
+        assert!(!wd.covers_resolution(Some("A resolution written in Craft Anything.")));
     }
 
     #[test]

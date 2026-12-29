@@ -796,6 +796,7 @@ Open it	열기
 Open log	로그 열기
 Open one of the files inside it to see its bytes.	안에 든 파일 하나를 열면 바이트를 볼 수 있습니다.
 Open questions	미해결 질문
+Open question	미해결
 Open something	무언가 열기
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	먼저 무언가를 여세요. 파일이나 앱을 여기에 끌어다 놓거나, 새 프로젝트에서 "살펴보기만"를 고르세요. 그러면 안을 살펴볼 수 있습니다.
 Open something to start	무언가를 열어 시작하세요
@@ -1542,6 +1543,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	분석 중지
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	다음 요청 전까지 이 프로젝트에서는 Ghidra를 쓰지 않습니다. 다음 요청 때 분석을 처음부터 다시 시작합니다. 그때까지는 내장 엔진으로 디컴파일합니다.
 Stop Ghidra's analysis	Ghidra 분석 중지
+
+# REA evidence
+Import REA evidence	REA 근거 가져오기
+REA	REA
+REA evidence	REA 근거
+REA evidence so far	지금까지의 REA 근거
+Read REA evidence	REA 근거 읽기
+From the REA record	REA 기록에서
+Original resolution: {value}	원래 해결 내용: {value}
+Resolution evidence: {ids}	해결 근거: {ids}
+Required authority: {value}	필요한 권한: {value}
+Relation: {value}	관계: {value}
+Whole REA record	전체 REA 기록
+Imported from REA: {operation} ({provider}).	REA에서 가져옴: {operation} ({provider}).
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.

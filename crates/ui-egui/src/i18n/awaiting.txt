@@ -268,8 +268,3 @@ Built by: {choice}
 Questions about this need an AI set up.
 Choose a builder
 Choosing a builder stopped before a builder was chosen.
-Import REA evidence
-REA
-REA evidence
-REA evidence so far
-Read REA evidence

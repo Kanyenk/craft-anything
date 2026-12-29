@@ -795,6 +795,7 @@ Open it	เปิด
 Open log	เปิดบันทึก
 Open one of the files inside it to see its bytes.	เปิดไฟล์ใดไฟล์หนึ่งข้างในเพื่อดูไบต์
 Open questions	คำถามค้าง
+Open question	ค้างอยู่
 Open something	เปิดอะไรสักอย่าง
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	เปิดอะไรก่อน: ลากไฟล์หรือแอปมาวางที่นี่ หรือเลือก "แค่ดูข้างใน" ในโปรเจกต์ใหม่ แล้วฉันจะดูข้างในให้
 Open something to start	เปิดอะไรสักอย่างเพื่อเริ่ม
@@ -1542,6 +1543,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	หยุดการวิเคราะห์
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	Ghidra จะปิดอยู่สำหรับโปรเจกต์นี้จนกว่าคุณจะส่งคำขอครั้งถัดไป ซึ่งจะเริ่มวิเคราะห์ใหม่ตั้งแต่ต้น ระหว่างนี้การดีคอมไพล์จะใช้เอนจินในตัว
 Stop Ghidra's analysis	หยุดการวิเคราะห์ของ Ghidra
+
+# REA evidence
+Import REA evidence	นำเข้าหลักฐาน REA
+REA	REA
+REA evidence	หลักฐาน REA
+REA evidence so far	หลักฐาน REA ถึงตอนนี้
+Read REA evidence	อ่านหลักฐาน REA
+From the REA record	จากบันทึก REA
+Original resolution: {value}	ข้อยุติเดิม: {value}
+Resolution evidence: {ids}	หลักฐานของข้อยุติ: {ids}
+Required authority: {value}	อำนาจที่จำเป็น: {value}
+Relation: {value}	ความสัมพันธ์: {value}
+Whole REA record	บันทึก REA ทั้งหมด
+Imported from REA: {operation} ({provider}).	นำเข้าจาก REA: {operation} ({provider}).
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.
