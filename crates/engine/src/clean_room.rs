@@ -36,6 +36,13 @@ pub const TOOLS: &[&str] = &[
     "core_finding_record",
     "core_finding_edit",
     "core_handoff_write",
+    "core_spec_write",
+    "core_spec_rule_check",
+    "core_readiness_show",
+    "core_readiness_force",
+    "core_readiness_unforce",
+    "core_spec_web_record",
+    "core_spec_web_replay",
     "core_journal_read",
     "core_report_save",
     "core_report_write",
@@ -109,6 +116,8 @@ pub const TOOLS: &[&str] = &[
     "plugins_add",
     "plugins_test",
     "plugins_remove",
+    // The REA bridge's state: reads no target and starts nothing (its setup is Deep-only).
+    "rea_bridge_show",
     "setup_plan",
     "setup_apply",
     "setup_doctor",
@@ -153,20 +162,29 @@ pub fn allows(id: &str) -> bool {
 const REASON: &str = "This looks inside the original (its code, files or page source), which Clean room never does.";
 /// For a plugin's tool, which may have nothing to do with the original.
 const PLUGIN_REASON: &str = "This tool comes from a plugin. Clean room runs none of them, because it can't tell what a plugin reads.";
+/// For REA's tools, imported or proxied through its MCP bridge: they always read the target.
+const REA_REASON: &str = "REA tools read inside the original (its code, files or app), which Clean room never does.";
 const REMEDIATION: &str = "Turn on Deep mode: the switch in the title bar or Settings, `settings_set deep_mode true`, or `--deep` on the CLI.";
 
-fn reason(plugins: bool) -> &'static str {
-    if plugins { PLUGIN_REASON } else { REASON }
+fn reason(rea: bool, plugins: bool) -> &'static str {
+    if rea {
+        REA_REASON
+    } else if plugins {
+        PLUGIN_REASON
+    } else {
+        REASON
+    }
 }
 
-/// Why `id`, which is a plugin's or not, can't run in this mode, if it can't.
-pub(crate) fn availability(id: &str, plugins: bool, clean_room: bool) -> Option<Availability> {
-    (clean_room && !allows(id)).then(|| Availability::no(reason(plugins), REMEDIATION))
+/// Why `id`, which is a plugin's or not and in the REA group or not, can't run in this mode, if
+/// it can't.
+pub(crate) fn availability(id: &str, plugins: bool, rea: bool, clean_room: bool) -> Option<Availability> {
+    (clean_room && !allows(id)).then(|| Availability::no(reason(rea, plugins), REMEDIATION))
 }
 
 /// The error for a tool Clean room doesn't run; `details.reason` is `clean_room`.
-pub(crate) fn refusal(id: &str, plugins: bool) -> ToolError {
-    ToolError::new(ErrorCode::FeatureMissing, reason(plugins))
+pub(crate) fn refusal(id: &str, plugins: bool, rea: bool) -> ToolError {
+    ToolError::new(ErrorCode::FeatureMissing, reason(rea, plugins))
         .with_remediation(REMEDIATION)
         .with_details(serde_json::json!({"reason": "clean_room", "tool": id}))
 }
@@ -208,11 +226,11 @@ mod tests {
             "game_archives_list",
         ] {
             assert!(!allows(id), "{id} reads the original");
-            assert!(availability(id, false, true).is_some_and(|a| !a.available));
-            assert!(availability(id, false, false).is_none(), "Deep mode runs {id}");
+            assert!(availability(id, false, false, true).is_some_and(|a| !a.available));
+            assert!(availability(id, false, false, false).is_none(), "Deep mode runs {id}");
         }
-        assert!(availability("web_site_capture", false, true).is_none());
-        assert!(is_refusal(&refusal("native_functions_list", false)));
+        assert!(availability("web_site_capture", false, false, true).is_none());
+        assert!(is_refusal(&refusal("native_functions_list", false, false)));
     }
 
     /// A plugin's tool isn't said to look inside the original, which nobody here knows, whatever
@@ -246,6 +264,25 @@ mod tests {
         for (id, plugins) in [("specs_read", true), ("core_specs_read", true), ("native_functions_list", false)] {
             assert_eq!(said(id).contains("plugin"), plugins, "{id}");
         }
+    }
+
+    #[test]
+    fn rea_tools_refused_in_clean_room_say_rea() {
+        for (id, plugins, rea) in [("rea_open_binary", true, true), ("rea_bundle_import", false, true), ("rea_helper_read", true, false)] {
+            let reason = availability(id, plugins, rea, true).unwrap().reason.unwrap();
+            if rea {
+                assert!(reason.contains("REA") && !reason.contains("plugin"), "{id}: {reason}");
+            } else {
+                assert!(reason.contains("plugin") && !reason.contains("REA"), "{id}: {reason}");
+            }
+            let error = refusal(id, plugins, rea);
+            assert_eq!(error.code, ErrorCode::FeatureMissing);
+            assert_eq!(error.message, reason);
+            assert!(is_refusal(&error));
+        }
+        assert!(availability("rea_open_binary", true, true, false).is_none(), "Deep mode runs REA tools");
+        assert!(allows("rea_bridge_show"), "the bridge's status check reads no target and runs in Clean room");
+        assert!(!allows("rea_bridge_setup"), "setting up the bridge starts REA and needs Deep mode");
     }
 
     #[test]

@@ -24,9 +24,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Largest program read whole (2 GiB).
-const MAX_PROGRAM: u64 = 2 << 30;
+pub(crate) const MAX_PROGRAM: u64 = 2 << 30;
 /// Largest program analysed for a match, unless the call raises it.
-const DEFAULT_MATCH_BYTES: u64 = 512 << 20;
+pub(crate) const DEFAULT_MATCH_BYTES: u64 = 512 << 20;
 /// Bytes of a model file read by default.
 const DEFAULT_HEADER_BYTES: u64 = 256 << 20;
 const MAX_HEADER_BYTES: u64 = 4 << 30;
@@ -738,9 +738,10 @@ fn formats_ai_weights_show(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutpu
 // ---------------------------------------------------------------------------------------------
 // Matching two builds
 
-fn analyse_side(ctx: &Ctx<'_>, path: &str, max: u64, side: &str) -> Result<(static_input::Input, Image, Program), ToolError> {
+/// Read and analyse one side of a match, reporting progress under `label`.
+pub(crate) fn analyse_side(ctx: &Ctx<'_>, path: &str, max: u64, label: &str) -> Result<(static_input::Input, Image, Program), ToolError> {
     let input = static_input::load_path(path, max)?;
-    ctx.report(None, format!("Analysing the {side} build, {}", input.name));
+    ctx.report(None, format!("Analysing the {label}, {}", input.name));
     let img = Image::parse(input.bytes.clone()).map_err(disasm_err)?;
     let prog = Program::analyze(&img, &Limits::default(), &CtxControl::of(ctx)).map_err(disasm_err)?;
     Ok((input, img, prog))
@@ -769,9 +770,9 @@ fn app_builds_line_up(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, To
     if p.max_file_bytes > MAX_PROGRAM {
         return Err(ToolError::invalid(format!("max_file_bytes can be at most {MAX_PROGRAM}")));
     }
-    let (left, limg, lprog) = analyse_side(ctx, &p.left, p.max_file_bytes, "first")?;
+    let (left, limg, lprog) = analyse_side(ctx, &p.left, p.max_file_bytes, "first build")?;
     ctx.cancel.check()?;
-    let (right, rimg, rprog) = analyse_side(ctx, &p.right, p.max_file_bytes, "second")?;
+    let (right, rimg, rprog) = analyse_side(ctx, &p.right, p.max_file_bytes, "second build")?;
     ctx.cancel.check()?;
     let r = function_match::match_programs((&limg, &lprog), (&rimg, &rprog), &CtxControl::of(ctx)).map_err(disasm_err)?;
 

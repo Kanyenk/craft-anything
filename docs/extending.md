@@ -59,6 +59,113 @@ the next start its tools are offered everywhere, in a toolset of their own (MCP 
 - Tool ids are `<plugin id>_<tool name>`, lower-cased with `_` for anything else; a clash is skipped
   and logged.
 
+### REA bridge
+
+REA's own MCP server (`rea --mcp`) is a plugin with the id `rea`: its tools become `rea_<tool>` in
+the built-in REA group. `rea_bridge_setup` writes its declaration in `config.toml` and caches its
+tools from the next start; `rea_bridge_show` reports whether REA is installed, declared, cached
+and exposed (it reads no target, so Clean room allows it). The bridge's other tools are
+Deep-only, and Clean room refuses them with an REA message. Every REA call needs a target open
+in Craft Anything, and every local path argument must be an open target (or a file inside an
+open folder target). REA's stateful targets (`open_binary`, `start_rizin_debug_session`,
+`open_jeb_project`, `open_bundle_resources`) are remembered: path-less follow-ups stop working
+once one of them is closed. REA absent from PATH gives a clear error with its install remedy.
+
+### Spec and preparation sheet
+
+`crates/engine/src/spec.rs` turns the investigation's findings into `<project>/spec.md` and
+`<project>/claims.json` (for a build workspace, inside `investigation.cany/`). Each finding is a
+claim; it is proved only when the finding is not inferred, every cited evidence record is still
+available, and at least one proof is observed or derived. Proofs keep their origin (`ca` or `rea`,
+with the original REA id, provider and confidence), confidence, authority and limits. The files
+refresh when a finding or a question changes; `core_spec_write` regenerates them on demand.
+
+`crates/engine/src/readiness.rs` builds the preparation sheet (`core_readiness_show`) with its
+three states: `ready`, `ready_with_assumptions` (assumptions, open questions or active
+hypotheses), and `blocked` (a non-empty target with no proved rule, or an open high or critical
+question). A build refuses a blocked sheet with `ConsentRequired` and
+`details.reason = "preparation_blocked"`; the gate runs before queueing and when a run starts.
+A person can call `core_readiness_force` with a reason; a coding agent cannot, whether it calls as
+`Agent` or through the bundled MCP server (`Mcp`). The app's project page shows the sheet and a
+person-only "Build anyway" dialog with a required reason. The decision is saved in
+`<project>/readiness-decision.json` with the sheet digest it covers. The digest covers the study
+itself (findings with their proofs and checks, evidence availability, questions, hypotheses,
+limits and target), so changing any of them needs a new decision, while saving a handoff, plan
+or brief note does not expire the decision.
+`core_readiness_show` and `core_readiness_force` refresh `spec.md` and `claims.json` first when
+the project exists, so the sheet and the files always agree; `spec.md` and `claims.json` are
+computed from the project store, never from the session ledger alone. The builder's brief adds a
+compact spec section when there are findings, open questions or a forced decision (including a
+forced empty sheet), cut to at most a tenth of the brief's length, pointing to the two files.
+These tools touch only the investigation and project files (spec, claims and the decision), so
+Clean room allows them.
+
+Six follow-up pieces complete the barrier. (1) A rule links to the build check that verified it
+with `core_spec_rule_check` (check number or id, optional note): the link lives in
+`<project>/rule-checks.json` and counts as passed only while that check in the workspace
+manifest exists and passed. `rules.verified` and the builder's final note count those rules.
+(2) The app's project card shows "Show details": every rule with its proof and check,
+hypotheses, questions, changes since the last build, barrier effect and decision history, plus
+buttons that open `spec.md` and `claims.json`. (3) Every force or removal is appended to
+`<project>/readiness-decisions.jsonl`; a decision that no longer matches the sheet is shown as
+expired, and a person can remove it with `core_readiness_unforce` (also refused to agents and
+MCP callers). (4) The card lists what blocks the build and offers direct actions: record a
+rule (statement, evidence, confidence) or resolve an open question (resolution, evidence),
+through `readiness::record_rule` and `readiness::resolve_unknown`. (5) Each started build pins
+the sheet in `<project>/spec-pin.json`; `pin_changes` names new, changed or removed rules, lost
+or added proofs, settled hypotheses and resolved questions. (6) `crates/engine/src/barrier_stats.rs`
+keeps local counts in `readiness-stats.json` at the workspace root (sheets by state, refused
+starts, forces, unblock times, and started, succeeded and failed builds for forced and ready
+starts); the sheet shows them as `effect`.
+
+### V2: native checks and the rule status report
+
+`core_spec_function_match` runs the FunctionMatch check on an original program and its rebuild
+(two absolute paths): key functions are those at least `MIN_BODY_BYTES` long, the score is the
+share of them paired with an unchanged body (calls, strings and bytes), and the check lists
+changed functions with their differences (`calls`, `strings`, body), missing functions, extra
+functions and ambiguous pairs. `core_spec_web_record` turns a successful `web_walkthrough_record`
+run on the original site (run with `screenshot_each_step` and per-step DOM or accessibility
+capture) into `web-replay.json` plus the original's screenshots under `web-replay/`. Each given
+action must match the original run's recorded `action_params` (kind and fields; a mismatch or a
+missing action description is refused with the step number), and the recording keeps the
+evidence's scrubbed parameters, so declared secrets stay redacted in `web-replay.json` and in
+replay reports. `core_spec_web_replay` compares that recording with a `web_walkthrough_record`
+run of the same actions on the rebuilt site. The browser is driven by `web_walkthrough_record` in
+both runs (it needs consent and Deep mode); `core_spec_web_replay` only compares evidence, so it
+needs no browser and Clean room allows it. Run both walkthroughs in fresh browser profiles and
+put a `wait` step after a click that navigates: browser history (visited-link colour) and pointer
+hover are outside the recorded environment, and a capture right after a navigating click can
+catch the page mid-load. A `goto` on the rebuilt side may use the rebuilt origin: its URL
+compares by path and query. Every step checks its action's kind and parameters (`action_params`
+in the walkthrough evidence; a changed kind, changed parameters or a rebuilt run that carries no
+parameters is a gap), its screenshot pixel by pixel (a changed screen reports the differing
+pixels, fraction and bounding box), its visible text lines, its URL path and query and the step
+status; an extra rebuilt step, a missing step, an aborted rebuilt run or a changed browser
+environment is also a gap. A value the rebuilt run redacted (a declared secret) matches any
+recorded value. A failed replay (extra or missing step, aborted run, changed environment,
+missing screenshot) never reports a score of 100%. The full report is saved once, in
+`web-replay-report.json`.
+
+Both checks are stored in `<project>/spec-checks.json` and take `rule_ids` to link the rules they
+verify. For each rule and kind, the latest linked check counts (so a rerun after a fix replaces
+an earlier failure). A web replay row there keeps only the scenario, tolerance, counts and a
+pointer to `web-replay-report.json`, not a second copy of the report. `claims.json` and
+`spec.md` give every rule a `verification` status: `verified` (a linked check passed), `gap` (a
+linked check failed, or the rule is only an assumption), or `untested` (proved, no linked check
+yet), with its evidence origins (`ca`, `rea` with id and provider, or `unavailable`), and cite
+the latest linked spec check of each kind (`spec_checks`: id, kind, passed, score, summary, at).
+`spec.md` lists each linked check with its result and score; `core_report_write` (Markdown and
+HTML) adds a "Spec rule status" section with every rule's status, origin evidence and spec
+check. The readiness sheet's verified rule count, the builder brief and the project page details
+use this same verification status, and the brief and details name the linked check's id, result
+and score. A corrupt `spec-checks.json` is reported as an error instead of silently clearing
+verification. The FunctionMatch tool reads the programs, so Clean room refuses it; the web
+replay tools touch only project files and recorded evidence and are allowed there. The
+FunctionMatch and web replay tools live in `crates/engine/src/tools/spec_verify_tools.rs`;
+FunctionMatch reuses the program loading and analysis of `program_facts_tools` (`analyse_side`,
+`MAX_PROGRAM`, `DEFAULT_MATCH_BYTES`).
+
 ## Plugins: WASM components
 
 A build with `--features wasm-plugins` (it compiles wasmtime, so it's off by default) also loads

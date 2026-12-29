@@ -534,6 +534,7 @@ fn core_unknown_add(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Tool
     u.evidence_for = p.evidence_for;
     u.evidence_against = p.evidence_against;
     ctx.session.put_unknown(u.clone())?;
+    crate::spec::refresh_session(ctx.session);
     Ok(ToolOutput::Value(serde_json::to_value(u).unwrap_or(Value::Null)))
 }
 
@@ -582,6 +583,7 @@ fn core_unknown_edit(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Too
     u.apply_update(p.based_on_revision, next)?;
     let updated = u.clone();
     ctx.session.put_unknown(updated.clone())?;
+    crate::spec::refresh_session(ctx.session);
     Ok(ToolOutput::Value(serde_json::to_value(updated).unwrap_or(Value::Null)))
 }
 

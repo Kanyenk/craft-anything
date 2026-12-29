@@ -92,6 +92,9 @@ impl RunSet {
         // Queueing saves its waiting status too. Keep the last run's final session and builder
         // choices, rather than writing them back from the caller's older project snapshot.
         ws.reload()?;
+        // Refuse a blocked preparation sheet now, before the request is queued: a queued run
+        // checks the sheet again when its turn comes.
+        super::preparation::require_ready(&ws)?;
         let saved = queued_request::restore(&ws, &mut opts)?;
         if !self.held && self.active() < self.limit && self.queue.is_empty() {
             let root = ws.root.clone();

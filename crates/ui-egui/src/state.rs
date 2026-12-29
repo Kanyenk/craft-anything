@@ -416,6 +416,12 @@ pub enum Modal {
     },
     /// A new name for the project in this folder.
     Rename(PathBuf),
+    /// Build anyway although the preparation sheet is blocked (the project folder).
+    ForceBuild(PathBuf),
+    /// Record a rule for the study from the project page (the project folder).
+    RecordRule(PathBuf),
+    /// Resolve an open question that blocks the build (the project folder, the question id).
+    ResolveUnknown(PathBuf, String),
     /// Delete the project in this folder? (Asked, since it can't be undone.)
     Delete(PathBuf),
     /// Pin the open project's build: frozen or light (`UiState::pin_draft`).
@@ -520,6 +526,24 @@ pub struct UiState {
     /// The name being typed in the Rename dialog.
     #[serde(default)]
     pub rename_input: String,
+    /// The reason being typed in the "Build anyway" dialog.
+    #[serde(default)]
+    pub force_reason: String,
+    /// The study details panel on the project page is open.
+    #[serde(default)]
+    pub prep_details_open: bool,
+    /// The rule being typed in the "Record a rule" dialog.
+    #[serde(default)]
+    pub prep_statement: String,
+    /// Evidence ids picked in the "Record a rule" or "Resolve question" dialog.
+    #[serde(skip)]
+    pub prep_evidence: Vec<String>,
+    /// The confidence picked for the new rule: observed, derived or inferred.
+    #[serde(default)]
+    pub prep_confidence: String,
+    /// The resolution being typed in the "Resolve question" dialog.
+    #[serde(default)]
+    pub prep_resolution: String,
     /// What was typed (and attached) in other projects' boxes and not sent yet, by project folder:
     /// each project keeps its own until it's opened again.
     #[serde(default)]
@@ -743,6 +767,12 @@ impl Default for UiState {
             project_attachments: Vec::new(),
             unsent: BTreeMap::new(),
             rename_input: String::new(),
+            force_reason: String::new(),
+            prep_details_open: false,
+            prep_statement: String::new(),
+            prep_evidence: Vec::new(),
+            prep_confidence: String::new(),
+            prep_resolution: String::new(),
             sidebar_folded: false,
             pins_collapsed: false,
             just_ask: false,

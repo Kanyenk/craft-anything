@@ -274,7 +274,20 @@ fn main() {
             demo::fill_project(&mut a);
             a.state.feed.retain(|i| !matches!(i, craft_anything_ui_egui::state::FeedItem::Ask { .. }));
             a.runs = RunSet::new(1).with_starter(StandIns::new().starter());
-            if let Some(ws) = a.workspace.clone() {
+            // The demo project lives only in memory, and `RunSet::start` reloads the workspace
+            // from disk and checks the study gate: make a real targetless workspace on disk so
+            // the stand-in run can start and show the waiting notes.
+            let dir = craft_anything_engine::testing::temp_dir().join("snapshot-project-notes");
+            let _ = std::fs::remove_dir_all(&dir);
+            let ws = craft_anything_engine::workspace::Workspace::create(
+                &dir.join("projects"),
+                "example.com",
+                "Recreate this website",
+                craft_anything_engine::workspace::TargetRef::None,
+            );
+            if let Ok(ws) = ws {
+                a.facts.root = ws.root.clone();
+                a.workspace = Some(ws.clone());
                 let root = ws.root.clone();
                 let _ = a.runs.start(&a.hub, ws, RunOptions::default());
                 if let Some(run) = a.runs.get(&root) {
@@ -498,6 +511,37 @@ fn main() {
     }
     if want("engine-godot") {
         render(&out, "engine-godot", w, h, scale, move || engine_app(Some(craft_anything_engines::game::Builder::Godot), true));
+    }
+    // A blocked target project: the preparation card, and its person-only "Build anyway" dialog.
+    let blocked_app = |dialog: bool| {
+        use craft_anything_engine::workspace::{TargetRef, Workspace};
+        let dir = craft_anything_engine::testing::temp_dir().join(if dialog { "snapshot-build-anyway" } else { "snapshot-blocked-project" });
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("target.bin");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&target, b"MZ");
+        let ws = Workspace::create(&dir.join("projects"), "Probe", "Study a program", TargetRef::Local { path: target }).ok();
+        let mut a = demo::app(demo::engine(Mode::Beginner, true));
+        demo::fill_project(&mut a);
+        a.state.feed.clear();
+        if let Some(ws) = ws {
+            a.facts = craft_anything_ui_egui::project::Facts::read(&ws, None, &a.cargo_env);
+            if dialog {
+                a.state.modal = Some(craft_anything_ui_egui::state::Modal::ForceBuild(ws.root.clone()));
+                a.state.force_reason = "First look only".into();
+            }
+            a.workspace = Some(ws);
+            a.state.screen = Screen::Project;
+        }
+        a
+    };
+    if want("blocked-project") {
+        render(&out, "blocked-project", w, h, scale, move || blocked_app(false));
+        let _ = std::fs::remove_dir_all(craft_anything_engine::testing::temp_dir().join("snapshot-blocked-project"));
+    }
+    if want("build-anyway") {
+        render(&out, "build-anyway", w, h, scale, move || blocked_app(true));
+        let _ = std::fs::remove_dir_all(craft_anything_engine::testing::temp_dir().join("snapshot-build-anyway"));
     }
     if want("project-game") {
         // A finished game: a workspace with what `cargo build` leaves behind (nothing is run).

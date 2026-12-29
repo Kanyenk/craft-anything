@@ -534,7 +534,7 @@ pub struct Secrets {
     pub redactions: u64,
 }
 
-const REDACTED: &str = "«redacted»";
+pub(crate) const REDACTED: &str = "«redacted»";
 
 impl Secrets {
     pub fn new(values: &[String]) -> Self {

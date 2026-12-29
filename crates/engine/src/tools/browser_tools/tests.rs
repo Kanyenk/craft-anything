@@ -450,6 +450,40 @@ fn walkthrough_steps_find_elements_by_role_test_id_or_css() {
 }
 
 #[test]
+fn walkthrough_evidence_reports_each_action_with_its_parameters() {
+    let (url, _) = fake_cdp();
+    let e = Engine::new(crate::testing::session());
+    let v = e
+        .call(
+            "web_walkthrough_record",
+            json!({
+                "cdp_endpoint": url,
+                "hidden_values": ["Ada"],
+                "actions": [
+                    {"step_id": "page", "kind": "goto", "url": "https://user:pw@site.test/start?x=1", "wait_ms": 5},
+                    {"kind": "click", "selector": "#go"},
+                    {"kind": "fill", "test_id": "name", "value": "Ada"},
+                    {"kind": "press", "test_id": "query", "key": "Enter"},
+                    {"kind": "select", "selector": "#pick", "value": "two"},
+                    {"kind": "wait", "ms": 1}
+                ]
+            }),
+            CallOptions::new(Caller::Mcp).with_consent(crate::Consent::Granted),
+        )
+        .map(|o| o.to_json())
+        .unwrap();
+    let steps = v["result"]["steps"].as_array().unwrap();
+    assert!(steps.iter().all(|s| s["status"] == "ok"), "{steps:?}");
+    assert_eq!(steps[0]["action_params"], json!({"kind": "goto", "url": "https://site.test/start?x=1", "wait_ms": 5}), "userinfo is dropped");
+    assert_eq!(steps[1]["action_params"], json!({"kind": "click", "selector": "#go"}));
+    assert_eq!(steps[2]["action_params"], json!({"kind": "fill", "test_id": "name", "value": "«redacted»"}), "a declared secret is redacted");
+    assert_eq!(steps[3]["action_params"], json!({"kind": "press", "test_id": "query", "key": "Enter"}));
+    assert_eq!(steps[4]["action_params"], json!({"kind": "select", "selector": "#pick", "value": "two"}));
+    assert_eq!(steps[5]["action_params"], json!({"kind": "wait", "ms": 1}));
+    assert!(!v.to_string().contains("\"Ada\""), "the secret never appears in the evidence");
+}
+
+#[test]
 fn walkthrough_keeps_requested_network_content_redacted() {
     let (url, _) = fake_cdp();
     let e = Engine::new(crate::testing::session());

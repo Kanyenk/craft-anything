@@ -19,6 +19,8 @@ use std::path::PathBuf;
 pub const REA_IMPORT_TOOL: &str = "rea_bundle_import";
 pub const REA_LIST_TOOL: &str = "rea_bundle_list";
 pub const REA_VIEW_TOOL: &str = "rea_evidence_view";
+pub const REA_BRIDGE_SHOW_TOOL: &str = "rea_bridge_show";
+pub const REA_BRIDGE_SETUP_TOOL: &str = "rea_bridge_setup";
 
 /// Value of `environment.engine` for a record imported from REA.
 pub const REA_ENGINE: &str = "rea";
@@ -74,6 +76,28 @@ pub fn specs() -> Vec<ToolSpec> {
             input_schema: schema_of::<ReaViewParams>,
             run: rea_evidence_view,
         },
+        ToolSpec {
+            id: REA_BRIDGE_SHOW_TOOL,
+            title: "Show the REA bridge",
+            summary: "Whether the REA MCP bridge is ready: REA installed (`rea` on PATH), its MCP server (`rea --mcp`) declared as the `rea` plugin in config.toml, tools cached and exposed in this session's REA group, and whether this session is in Deep mode. This status check reads no target and runs in both modes; REA's own tools run only in Deep mode and only on targets open in Craft Anything, and Clean room refuses them.",
+            beginner: "Shows whether REA's tools are connected to Craft Anything.",
+            toolset: Toolset::Rea,
+            effects: Effects::READ_ONLY,
+            requires: Requires::Nothing,
+            input_schema: schema_of::<ReaBridgeParams>,
+            run: rea_bridge_show,
+        },
+        ToolSpec {
+            id: REA_BRIDGE_SETUP_TOOL,
+            title: "Set up the REA bridge",
+            summary: "Declare REA's own MCP server (`rea --mcp`) as the `rea` plugin in config.toml, start it once, read its tool list and cache it, so its rea_* tools are offered in the REA group from the next start of the app or CLI. Runs REA's program, so it needs consent. Answers clearly when REA isn't installed. REA tools work only in Deep mode and on targets open in Craft Anything; Clean room refuses them.",
+            beginner: "Connects REA's tools to Craft Anything.",
+            toolset: Toolset::Rea,
+            effects: Effects::LAUNCHES_PROCESS.union(Effects::WRITES_FILESYSTEM).union(Effects::EXECUTES_FOREIGN_CODE),
+            requires: Requires::Nothing,
+            input_schema: schema_of::<ReaBridgeParams>,
+            run: rea_bridge_setup,
+        },
     ]
 }
 
@@ -110,6 +134,10 @@ pub enum ReaViewPart {
     /// The original record's raw_result.
     Raw,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReaBridgeParams {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -836,6 +864,34 @@ fn rea_evidence_view(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Too
     Ok(ToolOutput::Value(body))
 }
 
+// ---- MCP bridge ----
+
+fn rea_bridge_show(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    let _: ReaBridgeParams = parse_params(params)?;
+    Ok(ToolOutput::Value(crate::rea_bridge::status(ctx.session)))
+}
+
+fn rea_bridge_setup(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
+    let _: ReaBridgeParams = parse_params(params)?;
+    let program = crate::rea_bridge::require_program()?;
+    let (plugin, config, changed) = crate::rea_bridge::declare(ctx.session)?;
+    ctx.report(None, "Reading REA's tools…");
+    let tools = {
+        let dir = ctx.session.config_dir();
+        crate::plugins::refresh(&plugin, &dir)?
+    };
+    Ok(ToolOutput::Value(json!({
+        "declared": plugin.id,
+        "declaration_updated": changed,
+        "runs": plugin.place(),
+        "program": program.display().to_string(),
+        "config": config.display().to_string(),
+        "tools": tools.len(),
+        "toolset": "rea",
+        "next": "REA's tools are cached and are offered as rea_* in the REA group from the next start of the app or CLI. Call rea_bridge_show to check; in Clean room REA tools are refused, and in Deep mode they only work on targets open in Craft Anything.",
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,6 +901,36 @@ mod tests {
 
     fn rea_id(byte: &str) -> String {
         format!("ev_{}", byte.repeat(32))
+    }
+
+    #[test]
+    fn rea_bridge_show_runs_in_clean_room_but_setup_is_refused() {
+        let engine = Engine::shared(crate::testing::session(), Vec::new());
+        for id in [REA_BRIDGE_SHOW_TOOL, REA_BRIDGE_SETUP_TOOL] {
+            let spec = *engine.registry().get(id).unwrap();
+            assert_eq!(spec.toolset, Toolset::Rea);
+            assert_eq!(spec.requires, Requires::Nothing);
+        }
+        {
+            let mut s = engine.session();
+            s.settings.deep_mode = false;
+        }
+        // The status check reads no target: Clean room allows it and it reports the mode.
+        let shown = engine.call(REA_BRIDGE_SHOW_TOOL, json!({}), CallOptions::new(Caller::Cli)).unwrap();
+        assert_eq!(shown.to_json()["result"]["mode"], "clean-room");
+        // Setting the bridge up starts REA: Clean room refuses it with REA's message.
+        let err = engine.call(REA_BRIDGE_SETUP_TOOL, json!({}), CallOptions::new(Caller::Cli)).unwrap_err();
+        assert_eq!(err.code, ErrorCode::FeatureMissing);
+        assert_eq!(err.details.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str), Some("clean_room"));
+        assert!(err.message.contains("REA"), "{}", err.message);
+        {
+            let mut s = engine.session();
+            s.settings.deep_mode = true;
+        }
+        let out = engine.call(REA_BRIDGE_SHOW_TOOL, json!({}), CallOptions::new(Caller::Cli)).unwrap();
+        let v = out.to_json();
+        assert_eq!(v["result"]["mode"], "deep");
+        assert_eq!(v["result"]["declared"], false);
     }
 
     fn sample_bundle() -> Value {

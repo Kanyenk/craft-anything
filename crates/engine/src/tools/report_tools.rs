@@ -10,6 +10,7 @@
 use super::investigation_tools::{self, Finding, HypothesisStatus, Investigation};
 use super::rea_tools::{ImportedUnknownDetails, imported_unknown_details};
 use crate::project::write_atomic;
+use crate::spec::{self, ClaimsDoc};
 use crate::tool::{Ctx, Effects, Requires, ToolOutput, ToolSpec, Toolset, parse_params, schema_of};
 use craft_anything_evidence::{Confidence, Evidence, ToolError, Unknown};
 use schemars::JsonSchema;
@@ -122,8 +123,13 @@ fn core_report_write(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Too
         targets = seen;
     }
     let clean_room = ctx.session.clean_room();
+    let rules = match ctx.session.project.as_ref() {
+        Some(project) => spec::compute_project(&project.root)?,
+        None => spec::compute_session(ctx.session)?,
+    };
 
-    let data = ReportData { inv: &inv, records: &records, unknowns: &unknowns, targets: &targets, clean_room, include_evidence: p.include_evidence };
+    let data =
+        ReportData { inv: &inv, records: &records, unknowns: &unknowns, targets: &targets, rules: &rules, clean_room, include_evidence: p.include_evidence };
     let text = match p.format {
         ReportFormat::Markdown => render_markdown(&data),
         ReportFormat::Html => render_html(&data),
@@ -165,6 +171,7 @@ struct ReportData<'a> {
     records: &'a [Evidence],
     unknowns: &'a [Unknown],
     targets: &'a [String],
+    rules: &'a ClaimsDoc,
     clean_room: bool,
     include_evidence: bool,
 }
@@ -325,6 +332,24 @@ fn render_markdown(d: &ReportData<'_>) -> String {
             }
             s.push('\n');
         }
+    }
+
+    // Spec rule status: each rule with its verification and origin evidence.
+    s.push_str("## Spec rule status\n\n");
+    if d.rules.claims.is_empty() {
+        s.push_str("_No spec rules have been recorded yet._\n\n");
+    } else {
+        for c in &d.rules.claims {
+            s.push_str(&format!(
+                "- **{}** `{}` — {} — evidence: {} — spec check: {}\n",
+                c.verification.as_str(),
+                c.id,
+                c.statement.replace('\n', " "),
+                crate::spec::origin_line(c),
+                crate::spec::spec_checks_line(c)
+            ));
+        }
+        s.push('\n');
     }
 
     // Open questions
@@ -503,6 +528,24 @@ fn render_html(d: &ReportData<'_>) -> String {
             s.push_str(&evidence_list_html(f, &by_id));
             s.push_str("</article>\n");
         }
+    }
+
+    s.push_str("<h2>Spec rule status</h2>\n");
+    if d.rules.claims.is_empty() {
+        s.push_str("<p class=\"muted\">No spec rules have been recorded yet.</p>\n");
+    } else {
+        s.push_str("<ul>\n");
+        for c in &d.rules.claims {
+            s.push_str(&format!(
+                "<li><strong>{}</strong> <code>{}</code> — {} — evidence: {} — spec check: {}</li>\n",
+                c.verification.as_str(),
+                esc(&c.id),
+                esc(&c.statement.replace('\n', " ")),
+                esc(&crate::spec::origin_line(c)),
+                esc(&crate::spec::spec_checks_line(c))
+            ));
+        }
+        s.push_str("</ul>\n");
     }
 
     s.push_str("<h2>Open questions</h2>\n");

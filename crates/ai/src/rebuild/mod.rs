@@ -52,6 +52,7 @@ mod locate;
 mod long_step;
 pub mod notes;
 mod output;
+mod preparation;
 pub mod project;
 pub mod question;
 mod queued_request;
@@ -363,6 +364,11 @@ impl RebuildRun {
     /// Start the snapshot already prepared by `RunSet`, which owns its queued-request cleanup.
     /// Reading the saved request again here could retire a newer request than the one starting.
     fn start_prepared(hub: &AiHub, mut ws: Workspace, opts: RunOptions) -> Result<RebuildRun, ToolError> {
+        // A blocked preparation sheet refuses the build before a builder turn: the study needs
+        // at least one proved rule on a target, or a person's traced forced decision.
+        let sheet = preparation::require_ready(&ws)?;
+        let counted = sheet.has_target;
+        let start_forced = sheet.forced;
         let cfg = hub.config();
         let entry = builder_backend(&cfg, opts.backend.as_deref().or_else(|| project_builder(&cfg, &ws)))?;
         // The person's choice of mode is a session setting. A run that waited its turn uses the mode
@@ -471,11 +477,18 @@ impl RebuildRun {
         };
         let r2 = running.clone();
         let key_store = hub.keys.clone();
+        // The worker waits for this signal: the main thread counts the run and pins its spec
+        // only after every fallible start step passed and the thread exists.
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let worker_ws = ws.clone();
         std::thread::Builder::new()
             .name("rebuild".into())
             .spawn(move || {
+                if go_rx.recv().is_err() {
+                    return;
+                }
                 let mut ctx = ctx;
-                let mut ws = ws;
+                let mut ws = worker_ws;
                 // A clone can run for hours: keep the computer from sleeping until it ends.
                 let awake = craft_anything_platform::keep_awake();
                 let _here = self_check::BuildingHere::new(&ws.root);
@@ -484,6 +497,9 @@ impl RebuildRun {
                     ctx.run(&mut ws, entry, api, extractor, kept_without_api, &opts)
                 }));
                 let (ok, message, paused) = run_outcome(result, &mut ws);
+                if counted {
+                    craft_anything_engine::barrier_stats::record_build_end(&ws.root, start_forced, ok, paused);
+                }
                 ctx.record_usage(None, &[]);
                 // The CLI can exit as soon as it sees completion: release the helper while its
                 // supervisor threads are still available to stop it.
@@ -492,6 +508,12 @@ impl RebuildRun {
                 r2.store(false, Ordering::SeqCst);
             })
             .map_err(|e| ToolError::internal(e.to_string()))?;
+        preparation::record_start(&ws, &sheet);
+        // Keep the rules this build starts with, so the sheet later shows what changed.
+        if let Err(e) = craft_anything_engine::readiness::pin_build(&ws) {
+            log::warn!("couldn't save the spec pin of this build: {}", e.message);
+        }
+        let _ = go_tx.send(());
         let activity = feed.lock().unwrap_or_else(PoisonError::into_inner).activity();
         let run = RebuildRun { rx, stop, inbox, running, preview, notes, clean_room, feed, root, started: Instant::now(), activity };
         run.restore_left(left);
@@ -1558,6 +1580,10 @@ impl Worker {
             0 => {}
             1 => summary.push_str(" 1 question about the original is still open."),
             n => summary.push_str(&format!(" {n} questions about the original are still open.")),
+        }
+        if let Some(note) = preparation::rule_check_note(ws) {
+            summary.push(' ');
+            summary.push_str(&note);
         }
         ws.set_status(Status::Ready, summary.clone())?;
         self.emit(RunEvent::Step { step: Step::Done, text: summary.clone() });

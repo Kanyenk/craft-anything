@@ -121,7 +121,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec(
             "web_walkthrough_record",
             "Run a scripted web session",
-            "Run a scripted browser session (goto/click/fill/press/select/wait; elements by CSS selector, test_id, or role and accessible name; optional step_id per step) over CDP, attaching to a loopback endpoint or launching a located Chromium. A fixed environment (viewport, locale, time zone, colour scheme, reduced motion, service workers; 1280x720, en-US, UTC, light by default) makes runs repeatable. Captures per-step network request outlines and optional screenshots; keep_bodies can also keep request/response bodies and header values (off by default, credentials and declared secrets redacted). storage can start the run with cookies and local/session storage (values treated as secrets). capture records screenshot, DOM, accessibility tree, history and storage key names after each step and/or at the end. capture.events records console, page errors, WebSockets, frames, workers, popups and (blocked) downloads, each tagged with its step. Executes page interactions and accesses the network, so it needs your approval; declared secrets are redacted in every encoding and bodies are reduced to outlines.",
+            "Run a scripted browser session (goto/click/fill/press/select/wait; elements by CSS selector, test_id, or role and accessible name; optional step_id per step) over CDP, attaching to a loopback endpoint or launching a located Chromium. A fixed environment (viewport, locale, time zone, colour scheme, reduced motion, service workers; 1280x720, en-US, UTC, light by default) keeps runs comparable; browser history and pointer hover are outside it, so use a fresh browser profile for each run, and add a wait step after a click that navigates. Each step's evidence records its action's parameters (declared secrets redacted). Captures per-step network request outlines and optional screenshots; keep_bodies can also keep request/response bodies and header values (off by default, credentials and declared secrets redacted). storage can start the run with cookies and local/session storage (values treated as secrets). capture records screenshot, DOM, accessibility tree, history and storage key names after each step and/or at the end. capture.events records console, page errors, WebSockets, frames, workers, popups and (blocked) downloads, each tagged with its step. Executes page interactions and accesses the network, so it needs your approval; declared secrets are redacted in every encoding and bodies are reduced to outlines.",
             "Drive a website through a few steps and record what it does, with your permission.",
             Toolset::Browser,
             Effects::EVIDENCE
@@ -2385,7 +2385,14 @@ fn web_walkthrough_record(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput
         ctx.report(Some(i as f32 / p.actions.len() as f32), format!("walkthrough step {}", i + 1));
         let step_dl = Deadline::new(Duration::from_millis(p.action_timeout_ms.clamp(1, 120_000)), ctx.cancel.clone());
         let outcome = run_action(&mut client, action, &mut secrets, &step_dl);
-        let mut step = json!({"index": i, "step_id": step_id.as_deref().map(|id| secrets.text(id)), "action": action_name(action), "status": if outcome.is_ok() { "ok" } else { "error" }});
+        let params = secrets.scrub(&action_params(action));
+        let mut step = json!({
+            "index": i,
+            "step_id": step_id.as_deref().map(|id| secrets.text(id)),
+            "action": action_name(action),
+            "action_params": params,
+            "status": if outcome.is_ok() { "ok" } else { "error" }
+        });
         if let Err(e) = &outcome {
             step["error"] = json!(e.message);
         }
@@ -2506,6 +2513,55 @@ fn action_name(a: &WalkthroughAction) -> &'static str {
         WalkthroughAction::Press { .. } => "press",
         WalkthroughAction::Select { .. } => "select",
         WalkthroughAction::Wait { .. } => "wait",
+    }
+}
+
+/// The fields an action acts on, as the walkthrough evidence reports them so a later replay can
+/// check the rebuilt run used the same script. The caller redacts declared secrets; a `goto` URL
+/// drops any userinfo.
+fn action_params(a: &WalkthroughAction) -> Value {
+    let mut m = serde_json::Map::new();
+    match a {
+        WalkthroughAction::Goto { url, wait_ms } => {
+            m.insert("kind".into(), json!("goto"));
+            m.insert("url".into(), json!(web_common::sanitize_url(url)));
+            if let Some(ms) = wait_ms {
+                m.insert("wait_ms".into(), json!(ms));
+            }
+        }
+        WalkthroughAction::Click { at } => {
+            m.insert("kind".into(), json!("click"));
+            put_locator(&mut m, at);
+        }
+        WalkthroughAction::Fill { at, value } => {
+            m.insert("kind".into(), json!("fill"));
+            put_locator(&mut m, at);
+            m.insert("value".into(), json!(value));
+        }
+        WalkthroughAction::Press { at, key } => {
+            m.insert("kind".into(), json!("press"));
+            put_locator(&mut m, at);
+            m.insert("key".into(), json!(key));
+        }
+        WalkthroughAction::Select { at, value } => {
+            m.insert("kind".into(), json!("select"));
+            put_locator(&mut m, at);
+            m.insert("value".into(), json!(value));
+        }
+        WalkthroughAction::Wait { ms } => {
+            m.insert("kind".into(), json!("wait"));
+            m.insert("ms".into(), json!(ms));
+        }
+    }
+    Value::Object(m)
+}
+
+/// The locator fields an action uses; unused locator kinds stay out of the object.
+fn put_locator(m: &mut serde_json::Map<String, Value>, at: &Locator) {
+    for (key, value) in [("selector", &at.selector), ("test_id", &at.test_id), ("role", &at.role), ("name", &at.name)] {
+        if let Some(v) = value {
+            m.insert(key.to_string(), json!(v));
+        }
     }
 }
 

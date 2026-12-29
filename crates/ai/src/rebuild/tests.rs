@@ -2383,6 +2383,20 @@ mod picking_up_a_build {
         (ok.unwrap(), checked)
     }
 
+    /// A blocked target project does not start through [`try_checking`] unless a test forces its
+    /// sheet explicitly. If silent forcing comes back, the run starts and this test fails because
+    /// no panic happens.
+    #[test]
+    #[should_panic(expected = "preparation_blocked")]
+    fn a_blocked_target_does_not_start_through_try_checking_without_an_explicit_force() {
+        let b = bench();
+        let target = b.projects.join("target.bin");
+        std::fs::write(&target, b"\x7fELF not really").unwrap();
+        let ws = Workspace::create(&b.projects, "blocked", "Study this app", TargetRef::Local { path: target }).unwrap();
+        // No force_workspace call: RebuildRun::start must refuse the blocked sheet.
+        let _ = try_checking(&b, &ws, RunOptions::default());
+    }
+
     fn prompts_given(b: &Bench) -> usize {
         std::fs::read_to_string(&b.prompts).unwrap_or_default().matches("===").count()
     }
@@ -3305,6 +3319,9 @@ mod picking_up_a_build {
             ws.manifest.last_reply = "THE LAST REPLY".into();
             ws.manifest.last_reply_deep = Some(kept);
             ws.save().unwrap();
+            // This test checks the conversation, not the study: record the forced decision
+            // explicitly so the preparation gate does not hide a block.
+            craft_anything_engine::readiness::force_workspace(&ws, "Test scenario: the study is not what this test checks", "cli").unwrap();
             if capture.is_none() {
                 std::fs::remove_dir_all(ws.capture_dir()).unwrap();
             }
@@ -3676,6 +3693,8 @@ mod picking_up_a_build {
         ws.manifest.agent_session_deep = Some(false);
         ws.manifest.stack = "Anything".into();
         ws.save().unwrap();
+        // This test checks mode and capture handling, not the study: force explicitly.
+        craft_anything_engine::readiness::force_workspace(&ws, "Test scenario: the study is not what this test checks", "cli").unwrap();
         let (ok, feed) = try_with(&b, &ws, RunOptions::default());
         let notes = std::fs::read_to_string(ws.capture_dir().join("README.md")).unwrap_or_default();
         assert!(notes.starts_with("# Clean room"), "the Deep capture must not be handed to Clean room: {notes}\n{feed:?}");
@@ -3696,6 +3715,8 @@ mod picking_up_a_build {
         ws.manifest.agent_session_deep = Some(true);
         ws.manifest.stack = "Anything".into();
         ws.save().unwrap();
+        // This test checks mode and capture handling, not the study: force explicitly.
+        craft_anything_engine::readiness::force_workspace(&ws, "Test scenario: the study is not what this test checks", "cli").unwrap();
         let (ok, feed) = try_with(&b, &ws, RunOptions::default());
         let notes = std::fs::read_to_string(ws.capture_dir().join("README.md")).unwrap_or_default();
         assert!(notes.starts_with("# What we found"), "the Clean room capture must not be handed to Deep: {notes}\n{feed:?}");

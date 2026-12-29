@@ -1619,6 +1619,7 @@ fn anthropic_streaming_tool_loop_through_the_engine() {
     assert_eq!(names, sorted, "tool order is deterministic");
     assert!(names.contains(&"core_session_show") && names.contains(&"enable_toolset") && names.contains(&"core_handoff_write"));
     assert!(!names.contains(&"native_cursor_show"), "non-Core tools wait for enable_toolset");
+    assert!(names.contains(&"native_function_pseudocode"), "decompiling is offered from the start, so a proof card can export its pseudo-C");
     assert_eq!(tools.last().unwrap()["cache_control"]["type"], "ephemeral");
     assert!(tools.iter().all(|t| t["input_schema"]["type"] == "object"));
     // Turn 2 replays thinking (with signature) and returns BOTH results in ONE user message.

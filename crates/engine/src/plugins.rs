@@ -184,6 +184,15 @@ struct Route {
 pub struct Plugins {
     servers: HashMap<String, (McpPlugin, Mutex<Option<McpClient>>)>,
     routes: HashMap<&'static str, Route>,
+    /// Targets REA opened in its current server (see [`crate::rea_bridge::ReaTargets`]).
+    rea_targets: Mutex<crate::rea_bridge::ReaTargets>,
+}
+
+impl Plugins {
+    /// How many tools this session exposes for a server.
+    pub fn tool_count(&self, server: &str) -> usize {
+        self.routes.values().filter(|r| r.server == server).count()
+    }
 }
 
 /// A remote tool name as part of our id: lower case, `_` for anything else, no repeats.
@@ -252,7 +261,8 @@ pub fn install(session: &mut Session) -> Vec<RuntimeTool> {
                 beginner: format!("A tool from the {} plugin.", p.display_name()),
                 toolset: set,
                 effects: effects_of(&t, p.consent, remote),
-                requires: Requires::Nothing,
+                // REA's tools work only on targets open in Craft Anything.
+                requires: if p.id == crate::rea_bridge::PLUGIN_ID { Requires::Target } else { Requires::Nothing },
                 schema,
                 run: call_plugin,
             });
@@ -336,14 +346,23 @@ fn call_plugin(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError
     let plugins = ctx.session.ext.get::<Plugins>().ok_or_else(|| ToolError::internal("plugins aren't loaded in this session"))?;
     let route = plugins.routes.get(ctx.tool).ok_or_else(|| ToolError::internal(format!("no plugin serves {}", ctx.tool)))?;
     let (plugin, client) = plugins.servers.get(&route.server).ok_or_else(|| ToolError::internal(format!("plugin {} isn't loaded", route.server)))?;
+    let args = if params.is_null() { json!({}) } else { params.clone() };
+    // REA's tools run only in Deep mode and only on targets open in Craft Anything.
+    if route.server == crate::rea_bridge::PLUGIN_ID {
+        crate::rea_bridge::authorize_call(ctx.session, ctx.tool, &args)?;
+    }
     let mut slot = client.lock().unwrap_or_else(PoisonError::into_inner);
-    if slot.is_none() {
+    let fresh = slot.is_none();
+    if fresh {
         ctx.report(None, format!("Starting the {} plugin…", plugin.display_name()));
         *slot = Some(start(plugin, &ctx.session.config_dir())?);
     }
+    if route.server == crate::rea_bridge::PLUGIN_ID {
+        let mut tracked = plugins.rea_targets.lock().unwrap_or_else(PoisonError::into_inner);
+        crate::rea_bridge::track_target(ctx.session, &route.remote, &args, &mut tracked, fresh)?;
+    }
     let Some(c) = slot.as_mut() else { return Err(ToolError::internal("plugin client missing")) };
     let cancel = ctx.cancel.clone();
-    let args = if params.is_null() { json!({}) } else { params.clone() };
     let result = match c.call_tool(&route.remote, args, CALL_TIMEOUT, &move || cancel.is_cancelled()) {
         Ok(r) => r,
         Err(e) => {
