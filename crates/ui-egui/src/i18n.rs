@@ -150,6 +150,14 @@ mod tests {
         assert_eq!(trf("Untranslated", &[("a", "1")]), "Untranslated");
     }
 
+    #[test]
+    fn french_open_status_differs_from_the_open_command() {
+        let fr = LANGUAGES.iter().find(|l| l.code == "fr").expect("French catalog");
+        let m = parse(fr.source);
+        assert_eq!(m.get("Open question").map(String::as_str), Some("Ouverte"));
+        assert_eq!(m.get("Open").map(String::as_str), Some("Ouvrir"), "the Open command and button stay a verb");
+    }
+
     /// Script and region matching: an explicit script wins over a region, a registered language
     /// resolves from any of its regions, and a locale with no catalogue falls back to English.
     #[test]

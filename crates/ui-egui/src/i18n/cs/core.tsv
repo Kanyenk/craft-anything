@@ -796,6 +796,7 @@ Open it	Otevřít
 Open log	Otevřít protokol
 Open one of the files inside it to see its bytes.	Otevřete některý ze souborů uvnitř a zobrazte jeho bajty.
 Open questions	Otevřené otázky
+Open question	Otevřená
 Open something	Něco otevřít
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	Nejprve něco otevřete: přetáhněte sem soubor nebo aplikaci, nebo u nového projektu vyberte „Jen nahlédnout dovnitř“. Pak mohu prozkoumat obsah.
 Open something to start	Začněte otevřením cíle
@@ -1542,6 +1543,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	Zastavit analýzu
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	Ghidra zůstane pro tento projekt vypnutá až do vašeho dalšího požadavku, který analýzu spustí znovu od začátku. Do té doby dekompiluje vestavěný engine.
 Stop Ghidra's analysis	Zastavit analýzu Ghidry
+
+# REA evidence
+Import REA evidence	Importovat důkazy z REA
+REA	REA
+REA evidence	Důkazy z REA
+REA evidence so far	Dosavadní důkazy z REA
+Read REA evidence	Přečíst důkazy z REA
+From the REA record	Ze záznamu REA
+Original resolution: {value}	Původní řešení: {value}
+Resolution evidence: {ids}	Důkazy k řešení: {ids}
+Required authority: {value}	Požadovaná autorita: {value}
+Relation: {value}	Vztah: {value}
+Whole REA record	Celý záznam REA
+Imported from REA: {operation} ({provider}).	Importováno z REA: {operation} ({provider}).
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.

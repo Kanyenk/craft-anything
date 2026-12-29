@@ -271,8 +271,3 @@ The pseudo-C could not be written: {why}
 Write all the pseudo-C to a folder…
 Wrote {n} pseudo-C files to {dir}
 {wrote} pseudo-C files written; {failed} failed: {why}
-Import REA evidence
-REA
-REA evidence
-REA evidence so far
-Read REA evidence

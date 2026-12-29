@@ -2,12 +2,13 @@
 //!
 //! `report` turns the investigation memory (brief, plan, findings, hypotheses, handoff) and the
 //! evidence ledger into a narrative a person can read: what we looked at, what we found (each
-//! finding with its plain-English summary, confidence label and cited evidence), the open
-//! questions, and how it was done (Clean room vs Deep, engines, limitations). Markdown is always
-//! produced; HTML is a clean, self-contained styled page. With a `path` the report is written
-//! atomically; otherwise the text is returned.
+//! finding with its plain-English summary, confidence label and cited evidence), the open and
+//! settled questions, and how it was done (Clean room vs Deep, engines, limitations). Markdown is
+//! always produced; HTML is a clean, self-contained styled page. With a `path` the report is
+//! written atomically; otherwise the text is returned.
 
 use super::investigation_tools::{self, Finding, HypothesisStatus, Investigation};
+use super::rea_tools::{ImportedUnknownDetails, imported_unknown_details};
 use crate::project::write_atomic;
 use crate::tool::{Ctx, Effects, Requires, ToolOutput, ToolSpec, Toolset, parse_params, schema_of};
 use craft_anything_evidence::{Confidence, Evidence, ToolError, Unknown};
@@ -36,8 +37,8 @@ pub fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             id: "core_report_write",
             title: "Write a readable report",
-            summary: "Turn the investigation (brief, plan, findings, hypotheses, handoff) and the evidence ledger into a readable report: what we looked at, what we found (each finding with its plain-English summary, confidence and cited evidence), open questions, and how it was done. format=markdown (default) or html. With an absolute path it writes the file (WRITES_FILESYSTEM); otherwise it returns the text.",
-            beginner: "Make a clear write-up of what we found, with the proof and the open questions.",
+            summary: "Turn the investigation (brief, plan, findings, hypotheses, handoff) and the evidence ledger into a readable report: what we looked at, what we found (each finding with its plain-English summary, confidence and cited evidence), open and settled questions, and how it was done. format=markdown (default) or html. With an absolute path it writes the file (WRITES_FILESYSTEM); otherwise it returns the text.",
+            beginner: "Make a clear write-up of what we found, with the proof and the open and settled questions.",
             toolset: Toolset::Core,
             // Static worst-case: the tool only writes when a `path` is given, otherwise it just returns text.
             effects: Effects::WRITES_FILESYSTEM,
@@ -207,6 +208,40 @@ fn is_resolved(u: &Unknown) -> bool {
     matches!(u.status, craft_anything_evidence::UnknownStatus::Resolved)
 }
 
+/// Collapse whitespace (newlines, runs of spaces) in text taken from an external REA record,
+/// so it stays on one report line.
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The REA lines under an imported unknown, shared by the Markdown and HTML reports.
+fn rea_unknown_lines(d: &ImportedUnknownDetails) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(r) = &d.resolution {
+        lines.push(format!("original REA resolution: {}", one_line(&r.label())));
+        if !r.evidence_ids.is_empty() {
+            lines.push(format!("REA resolution evidence: {}", one_line(&r.evidence_ids.join(", "))));
+        }
+    }
+    if let Some(a) = &d.required_authority {
+        lines.push(format!("REA required authority: {}", one_line(a)));
+    }
+    for rel in &d.relationships {
+        lines.push(format!("REA relation: {}", one_line(&rel.label())));
+    }
+    lines
+}
+
+/// The REA lines under an imported unknown in a Markdown report, at `indent`.
+fn rea_unknown_markdown(d: &ImportedUnknownDetails, indent: &str) -> String {
+    rea_unknown_lines(d).iter().map(|l| format!("{indent}- {l}\n")).collect()
+}
+
+/// The REA lines under an imported unknown in an HTML report, escaped.
+fn rea_unknown_html(d: &ImportedUnknownDetails) -> String {
+    rea_unknown_lines(d).iter().map(|l| format!("<li>{}</li>\n", esc(l))).collect()
+}
+
 fn confidence_label(c: Confidence) -> &'static str {
     c.plain_label()
 }
@@ -304,9 +339,31 @@ fn render_markdown(d: &ReportData<'_>) -> String {
             for probe in u.probes.iter().take(3) {
                 s.push_str(&format!("  - would settle it: {probe}\n"));
             }
+            if let Some(details) = imported_unknown_details(u) {
+                s.push_str(&rea_unknown_markdown(&details, "  "));
+            }
         }
         for h in &open_hyp {
             s.push_str(&format!("- (hypothesis, still testing) {}\n", h.claim));
+        }
+        s.push('\n');
+    }
+
+    // Settled questions
+    let settled: Vec<&Unknown> = d.unknowns.iter().filter(|u| is_resolved(u)).collect();
+    if !settled.is_empty() {
+        s.push_str("## Settled questions\n\n");
+        for u in &settled {
+            s.push_str(&format!("- {} _(severity {:?}, {:?})_\n", u.question, u.severity, u.status));
+            let details = imported_unknown_details(u);
+            if let Some(r) = &u.resolution
+                && !details.as_ref().is_some_and(|x| x.covers_resolution(Some(r)))
+            {
+                s.push_str(&format!("  - resolution: {r}\n"));
+            }
+            if let Some(details) = &details {
+                s.push_str(&rea_unknown_markdown(details, "  "));
+            }
         }
         s.push('\n');
     }
@@ -456,10 +513,37 @@ fn render_html(d: &ReportData<'_>) -> String {
     } else {
         s.push_str("<ul>\n");
         for u in &open {
-            s.push_str(&format!("<li>{} <span class=\"muted\">(severity {:?}, {:?})</span></li>\n", esc(&u.question), u.severity, u.status));
+            let head = format!("{} <span class=\"muted\">(severity {:?}, {:?})</span>", esc(&u.question), u.severity, u.status);
+            let extra = imported_unknown_details(u).map(|d| rea_unknown_html(&d)).unwrap_or_default();
+            if extra.is_empty() {
+                s.push_str(&format!("<li>{head}</li>\n"));
+            } else {
+                s.push_str(&format!("<li>{head}\n<ul>\n{extra}</ul>\n</li>\n"));
+            }
         }
         for h in &open_hyp {
             s.push_str(&format!("<li><em>hypothesis, still testing:</em> {}</li>\n", esc(&h.claim)));
+        }
+        s.push_str("</ul>\n");
+    }
+
+    let settled: Vec<&Unknown> = d.unknowns.iter().filter(|u| is_resolved(u)).collect();
+    if !settled.is_empty() {
+        s.push_str("<h2>Settled questions</h2>\n<ul>\n");
+        for u in &settled {
+            let head = format!("{} <span class=\"muted\">(severity {:?}, {:?})</span>", esc(&u.question), u.severity, u.status);
+            let details = imported_unknown_details(u);
+            let mut body = details.as_ref().map(rea_unknown_html).unwrap_or_default();
+            if let Some(r) = &u.resolution
+                && !details.as_ref().is_some_and(|x| x.covers_resolution(Some(r)))
+            {
+                body.insert_str(0, &format!("<li>resolution: {}</li>\n", esc(r)));
+            }
+            if body.is_empty() {
+                s.push_str(&format!("<li>{head}</li>\n"));
+            } else {
+                s.push_str(&format!("<li>{head}\n<ul>\n{body}</ul>\n</li>\n"));
+            }
         }
         s.push_str("</ul>\n");
     }
@@ -560,7 +644,7 @@ th { color: var(--muted); font-weight: 600; }\n\
 mod tests {
     use crate::project::{Project, Purpose};
     use crate::{CallOptions, Caller, Engine};
-    use craft_anything_evidence::{Confidence, Environment, EvidenceBuilder, Limitation, Location, Subject};
+    use craft_anything_evidence::{Confidence, Environment, EvidenceBuilder, Limitation, Location, Severity, Subject, Unknown, UnknownStatus};
     use serde_json::json;
 
     fn call(e: &Engine, id: &str, p: serde_json::Value) -> Result<serde_json::Value, craft_anything_evidence::ToolError> {
@@ -714,5 +798,71 @@ mod tests {
             assert!(text.contains("limitation 29"), "{format}: last listed limitation missing");
             assert!(!text.contains("limitation 30"), "{format}: omitted limitation was rendered");
         }
+    }
+
+    const REAL_PRIVATE_BUNDLE: &str = include_str!("../../tests/fixtures/rea/rea-private-export.json");
+    const REAL_RESOLVED_UNKNOWN: &str = "unk_cc0dec65a30d60c7b177e242b5d43ce7f168bf2b56965fc7c97ce73ba081e378";
+
+    /// A report lists an imported REA question's original resolution, required authority and
+    /// relations, in both formats, and keeps settled questions under their own heading.
+    #[test]
+    fn reports_show_the_rea_details_of_imported_unknowns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rea-private-export.json");
+        std::fs::write(&path, REAL_PRIVATE_BUNDLE).unwrap();
+        let e = Engine::new(crate::testing::session());
+        call(&e, "rea_bundle_import", json!({"path": path.to_string_lossy()})).unwrap();
+        let md = call(&e, "core_report_write", json!({})).unwrap()["result"]["report"].as_str().unwrap().to_string();
+        let (open, settled) = md.split_once("## Settled questions").expect("settled questions section");
+        assert!(open.contains("What does the export table omit for forwarded exports?"), "{md}");
+        assert!(open.contains("REA required authority: shipped-artifact"), "{md}");
+        assert!(open.contains(&format!("REA relation: related-to {REAL_RESOLVED_UNKNOWN}")), "{md}");
+        assert!(!open.contains("original REA resolution"), "the open question never had one: {open}");
+        assert!(settled.contains("Which exported function resolves version strings?"), "{settled}");
+        assert!(settled.contains("original REA resolution: withdrawn — The export table alone cannot say which function resolves strings."), "{settled}");
+        assert!(!settled.contains("REA resolution (withdrawn)"), "the derived copy is not repeated beside the original: {settled}");
+        assert!(!settled.contains("REA required authority"), "the resolved question has no required authority: {settled}");
+
+        let html = call(&e, "core_report_write", json!({"format": "html"})).unwrap()["result"]["report"].as_str().unwrap().to_string();
+        let (open, settled) = html.split_once("<h2>Settled questions</h2>").expect("settled questions section");
+        assert!(open.contains("REA required authority: shipped-artifact"), "{html}");
+        assert!(open.contains(&format!("REA relation: related-to {REAL_RESOLVED_UNKNOWN}")), "{html}");
+        assert!(settled.contains("original REA resolution: withdrawn — The export table alone cannot say which function resolves strings."), "{settled}");
+        assert!(!settled.contains("REA resolution (withdrawn)"), "the derived copy is not repeated beside the original: {settled}");
+    }
+
+    /// Imported REA text is escaped in HTML reports, and a CA resolution that differs from the
+    /// REA original (or has no REA original) is kept beside it.
+    #[test]
+    fn reports_escape_rea_unknown_details_and_keep_plain_resolutions() {
+        let e = Engine::new(crate::testing::session());
+        let mut rea = Unknown::new("Which plugin writes the log?", "native", Severity::Medium);
+        rea.status = UnknownStatus::Resolved;
+        rea.resolution = Some("Closed after the config check.".into());
+        rea.imported_record = Some(json!({
+            "resolution": {"disposition": "withdrawn", "rationale": "a <b> & c", "evidence_ids": ["ev_<1>"]},
+            "required_authority": "<shipped>",
+            "relationships": [{"type": "related-to", "unknown_id": "unk_<2>"}]
+        }));
+        e.session().put_unknown(rea).unwrap();
+        let mut plain = Unknown::new("Which port does it use?", "network", Severity::Low);
+        plain.status = UnknownStatus::Resolved;
+        plain.resolution = Some("Found it in the config.".into());
+        e.session().put_unknown(plain).unwrap();
+
+        let html = call(&e, "core_report_write", json!({"format": "html"})).unwrap()["result"]["report"].as_str().unwrap().to_string();
+        assert!(html.contains("a &lt;b&gt; &amp; c"), "{html}");
+        assert!(html.contains("REA resolution evidence: ev_&lt;1&gt;"), "{html}");
+        assert!(html.contains("REA required authority: &lt;shipped&gt;"), "{html}");
+        assert!(html.contains("REA relation: related-to unk_&lt;2&gt;"), "{html}");
+        assert!(!html.contains("<b> & c") && !html.contains("<shipped>"), "{html}");
+        assert!(html.contains("<li>resolution: Closed after the config check.</li>"), "{html}");
+        assert!(html.contains("<li>resolution: Found it in the config.</li>"), "{html}");
+        let md = call(&e, "core_report_write", json!({})).unwrap()["result"]["report"].as_str().unwrap().to_string();
+        assert!(md.contains("  - resolution: Closed after the config check.\n  - original REA resolution: withdrawn — a <b> & c"), "{md}");
+        assert!(md.contains("  - resolution: Found it in the config."), "{md}");
+        assert!(md.contains("  - REA resolution evidence: ev_<1>\n  - REA required authority: <shipped>\n  - REA relation: related-to unk_<2>"), "{md}");
+        // No open REA question here: the open questions section has no REA lines.
+        assert!(!md.split("## Settled questions").next().unwrap().contains("REA "));
     }
 }

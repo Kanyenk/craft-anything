@@ -795,6 +795,7 @@ Open it	Aç
 Open log	Günlüğü aç
 Open one of the files inside it to see its bytes.	Baytlarını görmek için içindeki dosyalardan birini açın.
 Open questions	Açık sorular
+Open question	Açık
 Open something	Bir şey aç
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	Önce bir şey açın: buraya bir dosya veya uygulama bırakın ya da Yeni proje'de "Sadece içine bak"ı seçin. Sonra içine bakabilirim.
 Open something to start	Başlamak için bir şey aç
@@ -1542,6 +1543,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	Analizi durdur
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	Ghidra bir sonraki isteğinize kadar bu proje için kapalı kalır; o istek analizi baştan başlatır. O zamana kadar kaynak koda çevirme yerleşik motorla yapılır.
 Stop Ghidra's analysis	Ghidra analizini durdur
+
+# REA evidence
+Import REA evidence	REA kanıtlarını içe aktar
+REA	REA
+REA evidence	REA kanıtları
+REA evidence so far	Şimdiye kadarki REA kanıtları
+Read REA evidence	REA kanıtlarını oku
+From the REA record	REA kaydından
+Original resolution: {value}	Orijinal çözüm: {value}
+Resolution evidence: {ids}	Çözüm kanıtları: {ids}
+Required authority: {value}	Gerekli yetki: {value}
+Relation: {value}	İlişki: {value}
+Whole REA record	REA kaydının tamamı
+Imported from REA: {operation} ({provider}).	REA'den içe aktarıldı: {operation} ({provider}).
 
 # Saved-builder notice: reviewed by native Turkish speaker @MacallanTheRoot.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	Bu proje için seçilen yapay zekâ ({saved}) devre dışı bırakılmış veya artık yapılandırılmamış. Projeyi bunun yerine {used} oluşturacak.

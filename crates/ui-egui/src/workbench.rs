@@ -7,6 +7,8 @@ use crate::state::{BottomTab, CenterTab, Fill, RailKind, RightTab};
 use crate::theme::{self, Tokens};
 use crate::{CraftApp, Pick, Route, chat, icons, widgets};
 use craft_anything_engine::Consent;
+use craft_anything_engine::evidence::{Unknown, UnknownStatus};
+use craft_anything_engine::tools::rea_tools::{ImportedUnknownDetails, imported_unknown_details};
 use egui::{Margin, RichText, Ui, Vec2};
 use serde_json::{Value, json};
 
@@ -677,7 +679,7 @@ fn tool_view(app: &mut CraftApp, ui: &mut Ui, tab: CenterTab) {
             // The summary wraps beside its badge rather than running off the panel's edge.
             ui.horizontal_top(|ui| {
                 widgets::confidence_badge(ui, Some(e.confidence));
-                ui.add(egui::Label::new(RichText::new(&e.summary).color(Tokens::get(ui.ctx()).text_dim)).wrap());
+                ui.add(egui::Label::new(RichText::new(crate::evidence_ui::display_summary(&e)).color(Tokens::get(ui.ctx()).text_dim)).wrap());
             });
             if crate::pseudo_c_export::button(ui, &e) {
                 crate::pseudo_c_export::start(app, &e);
@@ -921,7 +923,7 @@ fn evidence_view(app: &mut CraftApp, ui: &mut Ui, e: &craft_anything_engine::evi
     let export = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let export = evidence_ui::proof_card(ui, e, true, false);
         ui.add_space(theme::space::MD);
-        if let Some(code) = code_text(&e.result) {
+        if let Some(code) = evidence_ui::evidence_code_text(e) {
             code_view(ui, code, t);
         } else {
             json_tree(ui, "result", &e.result, 0);
@@ -1077,6 +1079,8 @@ fn unknowns(app: &mut CraftApp, ui: &mut Ui) {
     }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         for u in &app.view.unknowns {
+            let rea = imported_unknown_details(u);
+            let covered = rea.as_ref().is_some_and(|d| d.covers_resolution(u.resolution.as_deref()));
             widgets::panel(&t).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -1087,17 +1091,70 @@ fn unknowns(app: &mut CraftApp, ui: &mut Ui) {
                         craft_anything_engine::evidence::Severity::Low => t.text_dim,
                     };
                     widgets::pill(ui, &sev, col, t.raised);
-                    widgets::pill(ui, &format!("{:?}", u.status), t.text_dim, t.raised);
+                    // An open question takes an adjective, not the "Open" command or button.
+                    match u.status {
+                        UnknownStatus::Open => widgets::pill(ui, "Open question", t.text_dim, t.raised),
+                        UnknownStatus::Investigating => widgets::pill(ui, "Investigating", t.text_dim, t.raised),
+                        UnknownStatus::Blocked => widgets::pill(ui, "Blocked", t.text_dim, t.raised),
+                        UnknownStatus::Contradicted => widgets::pill(ui, "Contradicted", t.text_dim, t.raised),
+                        UnknownStatus::Resolved => widgets::pill(ui, "Resolved", t.text_dim, t.raised),
+                    };
+                    if rea.is_some() {
+                        widgets::pill(ui, "REA", t.accent_ink, t.accent_soft);
+                    }
                     ui.label(RichText::new(&u.domain).color(t.text_faint).size(theme::TINY));
                 });
                 ui.add(egui::Label::new(RichText::new(&u.question)).wrap());
-                if let Some(r) = &u.resolution {
+                if let Some(r) = &u.resolution
+                    && !covered
+                {
                     ui.label(RichText::new(r).color(t.success).size(theme::CAPTION));
+                }
+                if let Some(d) = &rea {
+                    rea_unknown_details(ui, u, d, covered, &t);
                 }
             });
             ui.add_space(theme::space::XS);
         }
     });
+}
+
+/// The REA fields kept beside an imported unknown: the original resolution, the authority a
+/// settling record needs, its relations, and the whole kept record on demand.
+fn rea_unknown_details(ui: &mut Ui, u: &Unknown, d: &ImportedUnknownDetails, covered: bool, t: &Tokens) {
+    let line = |ui: &mut Ui, text: String, color: egui::Color32, mono: bool| {
+        let mut rt = RichText::new(text).size(theme::CAPTION).line_height(Some(theme::leading(theme::CAPTION))).color(color);
+        if mono {
+            rt = rt.font(theme::mono(theme::CAPTION));
+        }
+        ui.add(egui::Label::new(rt).wrap());
+    };
+    if !d.is_empty() {
+        ui.add_space(theme::space::XS);
+        widgets::caption(ui, "From the REA record");
+    }
+    if let Some(res) = &d.resolution {
+        let color = if covered && u.status == UnknownStatus::Resolved { t.success } else { t.text_dim };
+        line(ui, crate::i18n::trf("Original resolution: {value}", &[("value", &res.label())]), color, false);
+        if !res.evidence_ids.is_empty() {
+            line(ui, crate::i18n::trf("Resolution evidence: {ids}", &[("ids", &res.evidence_ids.join(", "))]), t.text_dim, true);
+        }
+    }
+    if let Some(a) = &d.required_authority {
+        line(ui, crate::i18n::trf("Required authority: {value}", &[("value", a)]), t.text_dim, false);
+    }
+    for rel in &d.relationships {
+        line(ui, crate::i18n::trf("Relation: {value}", &[("value", &rel.label())]), t.text_dim, true);
+    }
+    if let Some(record) = &u.imported_record {
+        let header = RichText::new(tr("Whole REA record")).color(t.text_dim).size(theme::CAPTION);
+        egui::CollapsingHeader::new(header).id_salt(("rea-record", &u.id)).icon(widgets::disclosure_icon).show(ui, |ui| {
+            json_tree(ui, "imported_record", record, 0);
+            if let Some(history) = &u.imported_revisions {
+                json_tree(ui, "imported_revisions", &Value::Array(history.clone()), 0);
+            }
+        });
+    }
 }
 
 fn status_line(app: &CraftApp, ui: &mut Ui) {
@@ -1370,6 +1427,50 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(text.contains("fnd_1") && text.contains("A recorded answer"), "{text}");
+    }
+
+    /// Imported REA details show on an unknown's card: the original resolution, the required
+    /// authority and the REA relations; the text the import derived is not repeated beside it.
+    #[test]
+    fn imported_unknown_details_show_on_the_unknowns_panel() {
+        use craft_anything_engine::evidence::{Severity, Unknown, UnknownStatus};
+        let mut app = crate::demo::app(crate::demo::engine(craft_anything_engine::Mode::Experienced, true));
+        let mut resolved = Unknown::new("Which exported function resolves version strings?", "native", Severity::Medium);
+        resolved.status = UnknownStatus::Resolved;
+        resolved.resolution = Some("REA resolution (withdrawn): The export table alone cannot say which function resolves strings.".into());
+        resolved.imported_record = Some(json!({
+            "resolution": {"disposition": "withdrawn", "rationale": "The export table alone cannot say which function resolves strings.", "evidence_ids": []},
+            "required_authority": null,
+            "relationships": []
+        }));
+        let mut open = Unknown::new("What does the export table omit for forwarded exports?", "native", Severity::Low);
+        open.imported_record = Some(json!({
+            "resolution": null,
+            "required_authority": "shipped-artifact",
+            "relationships": [{"type": "related-to", "unknown_id": "unk_other"}]
+        }));
+        app.view.unknowns = vec![open, resolved];
+        let context = egui::Context::default();
+        crate::theme::install_fonts(&context);
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(330.0, 700.0))), ..Default::default() };
+        let mut output = context.run_ui(raw, |ui| unknowns(&mut app, ui));
+        output.textures_delta.clear();
+        let text = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("Open question"), "{text}");
+        assert!(text.contains("From the REA record"), "{text}");
+        assert!(text.contains("Original resolution: withdrawn — The export table alone cannot say which function resolves strings."), "{text}");
+        assert!(!text.contains("REA resolution (withdrawn)"), "the imported text is not repeated beside the original: {text}");
+        assert!(text.contains("Required authority: shipped-artifact"), "{text}");
+        assert!(text.contains("Relation: related-to unk_other"), "{text}");
+        assert!(text.contains("Whole REA record"), "{text}");
     }
 
     #[test]

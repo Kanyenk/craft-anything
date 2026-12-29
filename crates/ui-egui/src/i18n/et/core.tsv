@@ -795,6 +795,7 @@ Open it	Ava see
 Open log	Ava logi
 Open one of the files inside it to see its bytes.	Ava üks selle sees olevatest failidest, et näha selle baite.
 Open questions	Lahtised küsimused
+Open question	Lahtine
 Open something	Ava midagi
 Open something first: drop a file or app here, or choose "Just look inside" on New project. Then I can look inside it.	Ava esmalt midagi: lohista fail või rakendus siia või vali uue projekti juures „Vaata lihtsalt sisse“. Siis saan sisse vaadata.
 Open something to start	Ava midagi, et alustada
@@ -1542,6 +1543,20 @@ Ghidra is analysing the original. Pausing doesn't stop it, so nothing is lost.	G
 Stop the analysis	Peata analüüs
 Ghidra stays off for this project until your next request, which starts it again from the beginning. Until then, decompiling uses the built-in engine.	Ghidra jääb selle projekti jaoks välja kuni sinu järgmise palveni, mis alustab analüüsi uuesti algusest. Seni dekompileerib sisseehitatud mootor.
 Stop Ghidra's analysis	Peata Ghidra analüüs
+
+# REA evidence
+Import REA evidence	Impordi REA tõendid
+REA	REA
+REA evidence	REA tõendid
+REA evidence so far	Senised REA tõendid
+Read REA evidence	Loe REA tõendeid
+From the REA record	REA kirjest
+Original resolution: {value}	Algne lahendus: {value}
+Resolution evidence: {ids}	Lahenduse tõendid: {ids}
+Required authority: {value}	Nõutav autoriteet: {value}
+Relation: {value}	Seos: {value}
+Whole REA record	Kogu REA kirje
+Imported from REA: {operation} ({provider}).	Imporditud REA-st: {operation} ({provider}).
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.
