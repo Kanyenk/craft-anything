@@ -16,31 +16,54 @@ fn call(e: &Engine, id: &str, p: Value) -> Result<Value, ToolError> {
 /// A declared secret used to prove redaction; appears in a URL the fake server reports.
 const SECRET: &str = "tok-SECRET-123";
 
+/// What a fake page does on its own: answer a dialog, or navigate when clicked.
+#[derive(Clone, Copy, Default)]
+struct FakeFlags {
+    dialog: bool,
+    click_navigation: bool,
+}
+
+/// Flags set by the fake page while it serves a client.
+#[derive(Clone, Default)]
+struct FakeState {
+    ws_seen: Arc<AtomicBool>,
+    dialog_answered: Arc<AtomicBool>,
+    click_load_sent: Arc<AtomicBool>,
+    click_captured_before_load: Arc<AtomicBool>,
+}
+
 /// Start a fake CDP endpoint. Returns (endpoint url, a flag set true once a WS connection closed).
 fn fake_cdp() -> (String, Arc<AtomicBool>) {
-    let (url, ws_seen, _) = fake_cdp_with_dialogs(false);
-    (url, ws_seen)
+    let (url, state) = fake_cdp_with(FakeFlags::default());
+    (url, state.ws_seen)
 }
 
 /// Like [`fake_cdp`], with an optional `Page.javascriptDialogOpening` on Page.enable.
 /// The third flag is set when the client answers it with `Page.handleJavaScriptDialog`.
 fn fake_cdp_with_dialogs(dialog: bool) -> (String, Arc<AtomicBool>, Arc<AtomicBool>) {
+    let (url, state) = fake_cdp_with(FakeFlags { dialog, ..FakeFlags::default() });
+    (url, state.ws_seen, state.dialog_answered)
+}
+
+/// A fake page whose link click starts a navigation that loads 120 ms later.
+fn fake_cdp_with_click_navigation() -> (String, FakeState) {
+    fake_cdp_with(FakeFlags { click_navigation: true, ..FakeFlags::default() })
+}
+
+fn fake_cdp_with(flags: FakeFlags) -> (String, FakeState) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let url = format!("http://127.0.0.1:{port}");
-    let ws_seen = Arc::new(AtomicBool::new(false));
-    let ws_seen2 = ws_seen.clone();
-    let dialog_answered = Arc::new(AtomicBool::new(false));
-    let dialog_answered2 = dialog_answered.clone();
+    let state = FakeState::default();
+    let state2 = state.clone();
     std::thread::spawn(move || {
         for s in listener.incoming() {
             let Ok(stream) = s else { break };
-            let seen = ws_seen2.clone();
-            let answered = dialog_answered2.clone();
-            std::thread::spawn(move || serve(stream, port, seen, answered, dialog));
+            let state = state2.clone();
+            std::thread::spawn(move || serve(stream, port, state, flags));
         }
     });
-    (url, ws_seen, dialog_answered)
+    (url, state)
 }
 
 fn read_headers(stream: &mut TcpStream) -> (String, Vec<(String, String)>) {
@@ -69,7 +92,7 @@ fn http_json(stream: &mut TcpStream, body: &str) {
     let _ = stream.write_all(resp.as_bytes());
 }
 
-fn serve(mut stream: TcpStream, port: u16, ws_seen: Arc<AtomicBool>, dialog_answered: Arc<AtomicBool>, dialog: bool) {
+fn serve(mut stream: TcpStream, port: u16, state: FakeState, flags: FakeFlags) {
     let (request_line, headers) = read_headers(&mut stream);
     let path = request_line.split_whitespace().nth(1).unwrap_or("/");
     if path.starts_with("/json/version") {
@@ -97,8 +120,8 @@ fn serve(mut stream: TcpStream, port: u16, ws_seen: Arc<AtomicBool>, dialog_answ
         let accept = ws_accept(&key);
         let resp = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
         let _ = stream.write_all(resp.as_bytes());
-        serve_ws(&mut stream, dialog_answered, dialog);
-        ws_seen.store(true, Ordering::Relaxed);
+        serve_ws(&mut stream, state.clone(), flags);
+        state.ws_seen.store(true, Ordering::Relaxed);
         return;
     }
     let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -165,9 +188,11 @@ fn ws_write(stream: &mut TcpStream, text: &str) {
     let _ = stream.write_all(&frame);
 }
 
-fn serve_ws(stream: &mut TcpStream, dialog_answered: Arc<AtomicBool>, dialog: bool) {
+fn serve_ws(stream: &mut TcpStream, state: FakeState, flags: FakeFlags) {
     let bundle = craft_anything_testkit::electron::WEBPACK_BUNDLE;
     let mut dialog_sent = false;
+    let mut click_started = false;
+    let mut click_loaded = false;
     while let Some(msg) = ws_read(stream) {
         let req: Value = match serde_json::from_str(&msg) {
             Ok(v) => v,
@@ -176,7 +201,7 @@ fn serve_ws(stream: &mut TcpStream, dialog_answered: Arc<AtomicBool>, dialog: bo
         let id = req.get("id").and_then(Value::as_u64).unwrap_or(0);
         let method = req.get("method").and_then(Value::as_str).unwrap_or("").to_string();
         if method == "Page.handleJavaScriptDialog" {
-            dialog_answered.store(true, Ordering::Relaxed);
+            state.dialog_answered.store(true, Ordering::Relaxed);
         }
         // Reply to the command.
         let result = match method.as_str() {
@@ -187,11 +212,16 @@ fn serve_ws(stream: &mut TcpStream, dialog_answered: Arc<AtomicBool>, dialog: bo
             ]}}),
             "DOM.querySelector" => json!({"nodeId": 42}),
             "DOM.getBoxModel" => json!({"model": {"content": [0, 0, 10, 0, 10, 10, 0, 10]}}),
-            "Page.getFrameTree" => json!({"frameTree": {"frame": {"url": "https://app.test/"}, "childFrames": []}}),
+            "Page.getFrameTree" => json!({"frameTree": {"frame": {"id": "MAIN", "url": "https://app.test/"}, "childFrames": []}}),
             "Page.getResourceTree" => json!({"frameTree": {"frame": {"url": "https://app.test/"}, "resources": [
                 {"url": "https://user:pw@app.test/assets/main.js", "type": "Script", "mimeType": "application/javascript"}
             ]}}),
-            "Page.captureScreenshot" => json!({"data": tiny_png_b64()}),
+            "Page.captureScreenshot" => {
+                if flags.click_navigation && !click_loaded {
+                    state.click_captured_before_load.store(true, Ordering::Relaxed);
+                }
+                json!({"data": tiny_png_b64()})
+            }
             "Profiler.takePreciseCoverage" => {
                 let scripts: Vec<Value> = ["a", "b", "c"]
                     .iter()
@@ -212,7 +242,11 @@ fn serve_ws(stream: &mut TcpStream, dialog_answered: Arc<AtomicBool>, dialog: bo
             }
             "DOM.pushNodesByBackendIdsToFrontend" => json!({"nodeIds": [42]}),
             "DOM.resolveNode" => json!({"object": {"objectId": "node-42"}}),
-            "Page.getNavigationHistory" => json!({"currentIndex": 0, "entries": [{"url": format!("https://app.test/home?k={SECRET}")}]}),
+            "Page.getNavigationHistory" => {
+                let url =
+                    if flags.click_navigation && click_loaded { "https://app.test/next".to_string() } else { format!("https://app.test/home?k={SECRET}") };
+                json!({"currentIndex": 0, "entries": [{"url": url}]})
+            }
             "DOM.getOuterHTML" => json!({"outerHTML": format!("<html><body data-token=\"{SECRET}\">Hi</body></html>")}),
             "Accessibility.getFullAXTree" => json!({"nodes": [{"role": {"value": "button"}, "name": {"value": format!("Pay {SECRET}")}}]}),
             "DOMStorage.getDOMStorageItems" => json!({"entries": [["theme", "dark-VALUE"]]}),
@@ -221,9 +255,23 @@ fn serve_ws(stream: &mut TcpStream, dialog_answered: Arc<AtomicBool>, dialog: bo
         };
         ws_write(stream, &json!({"id": id, "result": result}).to_string());
         // One page-opened confirm after Page.enable, which is what delivers the dialog event.
-        if dialog && !dialog_sent && method == "Page.enable" {
+        if flags.dialog && !dialog_sent && method == "Page.enable" {
             dialog_sent = true;
             ws_write(stream, &json!({"method": "Page.javascriptDialogOpening", "params": {"type": "confirm", "message": "Delete everything?"}}).to_string());
+        }
+        // A click on the fake page starts a navigation whose load event comes 120 ms later.
+        if flags.click_navigation
+            && !click_started
+            && method == "Input.dispatchMouseEvent"
+            && req.pointer("/params/type").and_then(Value::as_str) == Some("mouseReleased")
+        {
+            click_started = true;
+            ws_write(stream, &json!({"method": "Page.frameStartedLoading", "params": {"frameId": "MAIN"}}).to_string());
+            ws_write(stream, &json!({"method": "Page.frameNavigated", "params": {"frame": {"id": "MAIN", "url": "https://app.test/next"}}}).to_string());
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            click_loaded = true;
+            state.click_load_sent.store(true, Ordering::Relaxed);
+            ws_write(stream, &json!({"method": "Page.loadEventFired", "params": {"timestamp": 1.0}}).to_string());
         }
         // A navigation brings one event of every family the walkthrough can record, and a request.
         if method == "Page.navigate" {
@@ -481,6 +529,74 @@ fn walkthrough_evidence_reports_each_action_with_its_parameters() {
     assert_eq!(steps[4]["action_params"], json!({"kind": "select", "selector": "#pick", "value": "two"}));
     assert_eq!(steps[5]["action_params"], json!({"kind": "wait", "ms": 1}));
     assert!(!v.to_string().contains("\"Ada\""), "the secret never appears in the evidence");
+}
+
+#[test]
+fn walkthrough_waits_for_a_navigating_click_to_load_before_capturing() {
+    let (url, state) = fake_cdp_with_click_navigation();
+    let e = Engine::new(crate::testing::session());
+    let v = walkthrough(
+        &e,
+        json!({
+            "cdp_endpoint": url,
+            "screenshot_each_step": true,
+            "capture": {"after_each_step": ["dom"], "events": ["frames"]},
+            "actions": [{"step_id": "next", "kind": "click", "selector": "#go"}]
+        }),
+    )
+    .unwrap();
+    let step = &v["result"]["steps"][0];
+    assert_eq!(step["status"], "ok", "{step}");
+    assert_eq!(step["url"], "https://app.test/next", "the URL is read after the load event: {step}");
+    assert!(step["screenshot"].is_object(), "the screenshot is taken after the load event: {step}");
+    assert!(step["artifacts"]["dom"]["text"].as_str().is_some(), "the DOM is captured after the load: {step}");
+    assert!(state.click_load_sent.load(Ordering::Relaxed), "the fake page sent its load event");
+    assert!(!state.click_captured_before_load.load(Ordering::Relaxed), "no screenshot was taken before the page loaded");
+    // The events read while waiting for the load stay in the step's event families.
+    let frames: Vec<&Value> = v["result"]["events"]["items"].as_array().unwrap().iter().filter(|e| e["kind"] == "frame-navigated").collect();
+    assert_eq!(frames.len(), 1, "{}", v["result"]["events"]);
+    assert_eq!(frames[0]["step_index"], 0, "{}", v["result"]["events"]);
+    assert_eq!(frames[0]["url"], "https://app.test/next", "{}", v["result"]["events"]);
+}
+
+#[test]
+fn walkthrough_short_action_timeout_still_captures_a_click() {
+    let (url, _) = fake_cdp();
+    let e = Engine::new(crate::testing::session());
+    let v = walkthrough(
+        &e,
+        json!({
+            "cdp_endpoint": url,
+            "action_timeout_ms": 300,
+            "screenshot_each_step": true,
+            "actions": [{"kind": "click", "selector": "#go"}]
+        }),
+    )
+    .unwrap();
+    let step = &v["result"]["steps"][0];
+    assert_eq!(step["status"], "ok", "{step}");
+    assert!(step["url"].as_str().is_some_and(|u| u.contains("app.test/home")), "{step}");
+    assert!(step["screenshot"].is_object(), "the click wait leaves time for the screenshot: {step}");
+}
+
+#[test]
+fn click_navigation_classifies_main_frame_and_same_document_events() {
+    use super::ClickNavigation;
+    use craft_anything_engines::cdp;
+    let ev = |method: &str, params: Value| cdp::CdpEvent { method: method.into(), params, session_id: None };
+    let mut nav = ClickNavigation::default();
+    nav.observe(&ev("Page.frameStartedLoading", json!({"frameId": "SIDE"})), Some("MAIN"));
+    assert!(!nav.started(), "an iframe loading on its own does not hold the click");
+    nav.observe(&ev("Page.frameStartedLoading", json!({"frameId": "MAIN"})), Some("MAIN"));
+    assert!(nav.started() && !nav.finished(), "the main frame started loading");
+    nav.observe(&ev("Page.loadEventFired", json!({})), Some("MAIN"));
+    assert!(nav.finished(), "the load event finishes the wait");
+    let mut within = ClickNavigation::default();
+    within.observe(&ev("Page.navigatedWithinDocument", json!({"frameId": "MAIN", "url": "https://app.test/#x"})), Some("MAIN"));
+    assert!(within.started() && within.finished(), "a hash or history change ends without a load event");
+    let mut frame = ClickNavigation::default();
+    frame.observe(&ev("Page.frameNavigated", json!({"frame": {"id": "MAIN", "url": "https://app.test/next"}})), Some("MAIN"));
+    assert!(frame.started() && !frame.finished(), "a main-frame navigation waits for its load event");
 }
 
 #[test]

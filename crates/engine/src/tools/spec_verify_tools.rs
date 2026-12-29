@@ -49,7 +49,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             id: SPEC_WEB_REPLAY_TOOL,
             title: "Replay a web scenario on the rebuild",
-            summary: "Compare the saved web replay recording (the original run's actions, visible text and screenshots) with a web_walkthrough_record run of the same actions on the rebuilt site. The browser is driven by web_walkthrough_record in both runs; this tool only compares evidence and needs no browser. Each step compares its action's kind and parameters (a goto by URL path and query, since the origins differ), its screenshot pixel by pixel, its visible text and its URL; a difference or a failed step is reported with its step. A failed replay (extra or missing step, aborted run, changed environment, missing screenshot) never scores 100%. Run both walkthroughs in fresh browser profiles, with a wait step after a click that navigates. Saves the full report in web-replay-report.json, records the check with its counts in spec-checks.json and updates spec.md and claims.json; rule_ids links the rules this check verifies.",
+            summary: "Compare the saved web replay recording (the original run's actions, visible text and screenshots) with a web_walkthrough_record run of the same actions on the rebuilt site. The browser is driven by web_walkthrough_record in both runs; this tool only compares evidence and needs no browser. Each step compares its action's kind and parameters (a goto by URL path and query, since the origins differ), its screenshot pixel by pixel, its visible text and its URL; a difference or a failed step is reported with its step. A failed replay (extra or missing step, aborted run, changed environment, missing screenshot) never scores 100%. Run both walkthroughs in fresh browser profiles; a click waits up to half a second for a navigation to start and, when one starts, waits for the page to load before its capture. Saves the full report in web-replay-report.json, records the check with its counts in spec-checks.json and updates spec.md and claims.json; rule_ids links the rules this check verifies.",
             beginner: "Run the recorded walkthrough against the rebuilt site and show screen or text differences.",
             toolset: Toolset::Core,
             effects: Effects::WRITES_FILESYSTEM,
@@ -451,6 +451,17 @@ mod tests {
         assert_eq!(saved["steps"][0]["action_params_same"], true, "{saved}");
         let doc: Value = serde_json::from_slice(&std::fs::read(project.root.join(spec::CLAIMS_FILE)).unwrap()).unwrap();
         assert_eq!(doc["claims"][0]["verification"], "gap", "{doc}");
+        // The failed check is cited with its id and score in claims.json, spec.md and the report.
+        let cited = &doc["claims"][0]["spec_checks"][0];
+        assert_eq!(cited["kind"], "web_replay", "{doc}");
+        assert_eq!(cited["passed"], false, "{doc}");
+        assert_eq!(cited["score"], 0.0, "{doc}");
+        let id = cited["id"].as_str().expect("the failed check has an id");
+        let md = std::fs::read_to_string(project.root.join(spec::SPEC_FILE)).unwrap();
+        assert!(md.contains(&format!("- Spec check: `{id}` (web_replay, failed, score 0%)")), "{md}");
+        let report = call(&e, "core_report_write", json!({}));
+        let text = report["result"]["report"].as_str().unwrap();
+        assert!(text.contains(&format!(" — spec check: {id} (web_replay, failed, score 0%)")), "{text}");
 
         // A failed or incomplete original run cannot be recorded and leaves no recording behind.
         let aborted = synthetic_walkthrough_run(vec![goto_step("home", &same, html, "http://original.test")], Value::Null, Some("step 1 failed"));

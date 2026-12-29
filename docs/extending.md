@@ -133,11 +133,17 @@ evidence's scrubbed parameters, so declared secrets stay redacted in `web-replay
 replay reports. `core_spec_web_replay` compares that recording with a `web_walkthrough_record`
 run of the same actions on the rebuilt site. The browser is driven by `web_walkthrough_record` in
 both runs (it needs consent and Deep mode); `core_spec_web_replay` only compares evidence, so it
-needs no browser and Clean room allows it. Run both walkthroughs in fresh browser profiles and
-put a `wait` step after a click that navigates: browser history (visited-link colour) and pointer
-hover are outside the recorded environment, and a capture right after a navigating click can
-catch the page mid-load. A `goto` on the rebuilt side may use the rebuilt origin: its URL
-compares by path and query. Every step checks its action's kind and parameters (`action_params`
+needs no browser and Clean room allows it. Run both walkthroughs in fresh browser profiles:
+browser history (visited-link colour) and pointer hover are outside the recorded environment. A
+click waits up to half a second to see whether it starts a navigation; when one starts, the step
+waits for the page load event (or the end of a same-document navigation) before its URL,
+screenshot and captures are taken, so no `wait` step is needed after a link. A click handler that
+starts a navigation later than that can still be captured mid-load: keep a `wait` step before the
+capture for a delayed handler. The load wait is capped at 10 seconds, always leaves 250 ms of the
+step's `action_timeout_ms` for its captures, and the navigation events are kept in the step's
+event families. A `goto` on the rebuilt side may use the
+rebuilt origin: its URL compares by path and query. Every step checks its action's kind and
+parameters (`action_params`
 in the walkthrough evidence; a changed kind, changed parameters or a rebuilt run that carries no
 parameters is a gap), its screenshot pixel by pixel (a changed screen reports the differing
 pixels, fraction and bounding box), its visible text lines, its URL path and query and the step
