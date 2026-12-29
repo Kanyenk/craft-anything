@@ -45,10 +45,18 @@ sys-locale = "0.3.2"
 # The system menu bar (a safe API over AppKit); MIT OR Apache-2.0.
 muda = { version = "0.21.2", default-features = false }
 
+[build-dependencies]
+# The shared Windows manifest (`assets/windows.manifest`) for ui-egui's Windows test binaries;
+# build.rs only uses it when targeting Windows.
+winresource = "0.1"
+
 [dev-dependencies]
 craft-anything-testkit = { workspace = true }
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot", "eframe"] }
 tempfile = "3"
+# `tests/craft_fonts_build.rs` and `tests/catalog_join.rs` compile build.rs as a module, so its
+# Windows manifest helper needs winresource there too.
+winresource = "0.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Unit tests need a Linux window backend without the desktop binary's feature unification.
