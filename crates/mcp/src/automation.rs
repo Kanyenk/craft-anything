@@ -17,9 +17,9 @@
 //! [`KEY_ACCESS`] settle the few that the key alone doesn't.
 //!
 //! Structured values: several inputs take evidence or a path in one value (`application`, `left`,
-//! `right`, `managed`, `native`, `evidence`, `members`, `input`, and the evidence lists and
-//! captures in [`STRUCTURED_KEYS`]). A string there is a path unless it is an evidence id, and an
-//! evidence reference (a bare id, a plain reference key such as `evidence_id` or `evidence_ids`,
+//! `right`, `managed`, `native`, `evidence`, `original`, `built`, `members`, `input`, and the
+//! evidence lists and captures in [`STRUCTURED_KEYS`]). A string there is a path unless it is an
+//! evidence id, and an evidence reference (a bare id, a plain reference key such as `evidence_id` or `evidence_ids`,
 //! or `{"kind":"saved","evidence_id":...}`) is expanded through the session, transitively: some
 //! tools re-read the file the evidence recorded (`inventory`, a paged application graph, a managed
 //! assembly), so the recorded parameters' paths need a read root too, and a reference inside those
@@ -96,6 +96,10 @@ const INPUT_KEYS: &[&str] = &[
     "managed",
     "native",
     "evidence",
+    // Web replay takes evidence records (or bare evidence ids) in `original` and `built`;
+    // `original` is also a path input of `core_spec_function_match`.
+    "original",
+    "built",
     "before",
     "after",
     "ignore",
@@ -122,6 +126,8 @@ const STRUCTURED_KEYS: &[&str] = &[
     "managed",
     "native",
     "evidence",
+    "original",
+    "built",
     "before",
     "after",
     "ignore",

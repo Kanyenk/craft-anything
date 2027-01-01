@@ -1280,6 +1280,38 @@ fn a_retained_evidence_reference_checks_its_recorded_path() {
     assert!(automation::check_arguments(&roots, Some(compare), &saved, Some(&unknown)).is_ok(), "an unknown id is the tool's to refuse");
 }
 
+/// The web replay tools take evidence records in `original` and `built`. A bare evidence id or
+/// a saved reference there is expanded, so the file its walkthrough recorded needs a read root;
+/// a plain path under the same key is still checked as a path.
+#[test]
+fn web_replay_evidence_inputs_expand_their_recorded_paths() {
+    let (_dir, read, write, outside) = root_layout();
+    let engine = Arc::new(Engine::new(craft_anything_engine::testing::session()));
+    let registry = engine.registry();
+    let roots = AutomationRoots::new(std::slice::from_ref(&read), &write).unwrap();
+    let id = format!("ev_{}", "d".repeat(64));
+    let recorded_outside = |_: &str| Some(("web_walkthrough_record".to_string(), json!({"path": outside.join("shot.png")}), Vec::new()));
+    let recorded_inside = |_: &str| Some(("web_walkthrough_record".to_string(), json!({"path": read.join("shot.png")}), Vec::new()));
+    for (tool_id, key) in [("core_spec_web_record", "original"), ("core_spec_web_replay", "built")] {
+        let tool = registry.get(tool_id).expect("the tool exists");
+        let bare = json!({ key: id });
+        assert!(
+            automation::check_arguments(&roots, Some(tool), &bare, Some(&recorded_outside)).is_err(),
+            "{tool_id}: a bare evidence id naming a file outside the roots"
+        );
+        assert!(automation::check_arguments(&roots, Some(tool), &bare, Some(&recorded_inside)).is_ok(), "{tool_id}: a recorded file inside a read root");
+        let saved = json!({ key: {"kind": "saved", "evidence_id": id} });
+        assert!(
+            automation::check_arguments(&roots, Some(tool), &saved, Some(&recorded_outside)).is_err(),
+            "{tool_id}: a saved reference naming a file outside the roots"
+        );
+        assert!(
+            automation::check_arguments(&roots, Some(tool), &json!({ key: outside.join("direct.png") }), None).is_err(),
+            "{tool_id}: a plain path outside the roots"
+        );
+    }
+}
+
 /// `settings_set` names its path in the setting key, so a path-valued setting's value is
 /// checked as the setting it names, in both the direct and object forms.
 #[test]
