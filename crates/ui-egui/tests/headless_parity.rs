@@ -166,6 +166,8 @@ const ACTIONS: &[Action] = &[
     a("ask_local",           "answer a suggested question with a built-in tool, no AI", Tool(&["native_strings_browse", "native_named_addresses_list", "native_sections_list"])),
     a("answer_consent",      "allow or refuse running a program",              Cli("tool <id> --allow-run")),
     a("export_report",       "save a Markdown report",                         Tool(&["core_report_save"])),
+    a("Proof card › Write the pseudo-C to a folder", "save a pseudo-C result to a folder", Tool(&["native_pseudocode_export"])),
+    a("Evidence panel › Write all the pseudo-C to a folder", "save every pseudo-C result from the ledger to a folder", Tool(&["native_pseudocode_export"])),
     a("run_tool",            "run any tool (palette, rails, views)",           Cli("tool <id>")),
     a("stop",                "stop answering and cancel running work",         UiOnly("cancelling belongs to the caller: Ctrl-C in the CLI, notifications/cancelled over MCP")),
     a("load_rail",           "fill a workbench list",                          UiOnly("a view; each list is a tool call by id")),

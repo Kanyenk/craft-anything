@@ -28,6 +28,8 @@ pub mod native_function;
 pub mod native_listing;
 pub mod native_workflows;
 pub mod report_tools;
+// Pseudo-C results written as .c files in a folder.
+pub mod pseudo_c_export;
 pub mod session_tools;
 // Shared input helpers for the built-in format tools.
 pub mod static_input;
@@ -143,6 +145,7 @@ pub fn all() -> Vec<crate::ToolSpec> {
     v.extend(application_tools::specs());
     v.extend(investigation_tools::specs());
     v.extend(report_tools::specs());
+    v.extend(pseudo_c_export::specs());
     v.extend(native_listing::specs());
     v.extend(native_function::specs());
     v.extend(native_annotate::specs());

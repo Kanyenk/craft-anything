@@ -602,8 +602,8 @@ pub struct CraftApp {
     model_save_jobs: std::collections::BTreeMap<String, u64>,
     /// The agent app whose program the file dialog is choosing.
     pub picking_program_for: Option<String>,
-    /// The readable file waiting for its folder from [`Pick::ExportPseudoC`].
-    pending_pseudo_c_export: Option<Vec<pseudo_c_export::PseudoCFile>>,
+    /// The pseudo-C result or results waiting for their folder from [`Pick::ExportPseudoC`].
+    pending_pseudo_c_export: Option<pseudo_c_export::Pending>,
     /// Claude Code folders being typed in Settings → AI, by AI, until they're saved.
     pub folder_inputs: std::collections::BTreeMap<String, String>,
     /// The backend the person chose to build with (Settings → AI), if any.
@@ -1592,6 +1592,7 @@ impl CraftApp {
                 self.toast(format!("{}: {failed} {}", make::site_name(params), e.for_people()), true);
             }
             ("project_open_folder", Err(e)) => self.toast(format!("{} {}", tr("Couldn't open the folder."), e.message), true),
+            (craft_anything_engine::tools::pseudo_c_export::PSEUDOCODE_EXPORT_TOOL, r) => pseudo_c_export::written(self, params, r),
             (
                 "game_archives_list"
                 | "game_pak_list"

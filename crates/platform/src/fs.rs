@@ -636,6 +636,20 @@ pub fn real_folder(root: &Path) -> Result<PathBuf, ToolError> {
 /// covered (safe Rust has no `openat`), though the real-path check after the folders are made narrows it.
 pub fn create_new_within(root: &Path, parts: &[&str]) -> Result<(std::fs::File, PathBuf), Refused> {
     let path = resolve_new_within(root, parts)?;
+    match create_new_file(&path) {
+        Ok(f) => Ok((f, path)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let seen = std::fs::symlink_metadata(&path);
+            Err(in_the_way(path, seen))
+        }
+        Err(e) => Err(Refused::Io(path, e)),
+    }
+}
+
+/// Create a new file at `path`, failing with `AlreadyExists` when anything is already there.
+/// The file is opened without following a link, so a planted link cannot take the write outside
+/// the folder. Only the file is made; its folder must already exist.
+pub fn create_new_file(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -650,14 +664,13 @@ pub fn create_new_within(root: &Path, parts: &[&str]) -> Result<(std::fs::File, 
         const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         options.custom_flags(OPEN_REPARSE_POINT);
     }
-    match options.open(&path) {
-        Ok(f) => Ok((f, path)),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let seen = std::fs::symlink_metadata(&path);
-            Err(in_the_way(path, seen))
-        }
-        Err(e) => Err(Refused::Io(path, e)),
-    }
+    options.open(path)
+}
+
+/// Remove a file the program just created after its write failed. The write error is the one
+/// reported, so a cleanup error is ignored.
+pub fn discard_new_file(path: &Path) {
+    let _ = std::fs::remove_file(path);
 }
 
 /// Check the new file `parts` under `root` (a real path from [`real_folder`]) and make its folders:
@@ -787,6 +800,27 @@ mod tests {
         let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_new_file_is_never_created_over_something_there_and_can_be_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new.c");
+        let mut f = create_new_file(&path).unwrap();
+        f.write_all(b"kept").unwrap();
+        drop(f);
+        assert_eq!(create_new_file(&path).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        discard_new_file(&path);
+        assert!(!path.exists());
+        discard_new_file(&path);
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let link = dir.path().join("link.c");
+            std::os::unix::fs::symlink(outside.path().join("gone.c"), &link).unwrap();
+            assert_eq!(create_new_file(&link).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+            assert!(!outside.path().join("gone.c").exists());
+        }
     }
 
     /// A file that appears after the caller looked (the race the no-replace write exists for) is kept,
