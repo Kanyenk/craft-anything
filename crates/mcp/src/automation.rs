@@ -1,8 +1,9 @@
 //! The MCP boundary for automation roots: every file path a tool call names is checked against the
 //! roots before the tool runs (and before any consent prompt).
 //!
-//! How a value is found: an object key that names a path (the lists below, and keys ending in one of
-//! [`PATH_SUFFIXES`]) is checked, and so is every path under it, through arrays and objects. The
+//! How a value is found: an object key that names a path (the lists below, keys ending in one of
+//! [`PATH_SUFFIXES`], and the per-tool entries in [`KEY_ACCESS`]) is checked, and so is every path
+//! under it, through arrays and objects. The
 //! values checked are strings. A value that looks absolute (`/`, `X:\`, `X:/`, `\\`) is always
 //! checked. A relative value is resolved against the server's working directory, except where the
 //! tool resolves it somewhere else (see [`relative_is_elsewhere`]; each such exemption names the
@@ -209,8 +210,9 @@ const RELATIVE_EXEMPTIONS: &[(&str, &str)] = &[("assets_image_generate", "save_a
 /// path, so a bare relative spelling there is checked like any relative path.
 const PATH_LOOKUP_TOOL: &str = "runtime_walkthrough_record";
 
-/// Per-tool, per-key direction where the key alone doesn't decide it. Each entry names a real
-/// tool; a test checks that.
+/// Per-tool, per-key path access: declares path keys the global lists don't cover and sets the
+/// direction where the key alone doesn't decide it. Each entry names a real tool; a test checks
+/// that.
 const KEY_ACCESS: &[(&str, &str, Direction)] = &[
     ("core_evidence_export", "path", Direction::Write),
     ("core_evidence_import", "path", Direction::Read),

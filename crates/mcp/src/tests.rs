@@ -1028,6 +1028,30 @@ fn a_read_outside_the_read_root_is_refused_and_inside_is_not() {
     assert!(outside_refusal(&out).is_none(), "{out:?}");
 }
 
+/// `core_spec_function_match` reads both programs, so its paths need a read root and never
+/// settle for the write root alone.
+#[test]
+fn function_match_paths_need_a_read_root() {
+    let (_dir, read, write, outside) = root_layout();
+    let engine = Arc::new(Engine::new(craft_anything_engine::testing::session()));
+    let registry = engine.registry();
+    let tool = registry.get("core_spec_function_match").expect("the tool exists");
+    let roots = AutomationRoots::new(std::slice::from_ref(&read), &write).unwrap();
+    let original = read.join("original.elf");
+    let rebuilt = read.join("rebuilt.elf");
+    assert!(automation::check_arguments(&roots, Some(tool), &json!({"original": original, "rebuilt": rebuilt}), None).is_ok());
+    for field in ["original", "rebuilt"] {
+        for path in [outside.join("thing.bin"), write.join("thing.bin")] {
+            let args = json!({ field: path });
+            let err = automation::check_arguments(&roots, Some(tool), &args, None).unwrap_err();
+            let details = err.details.as_ref().unwrap_or_else(|| panic!("missing details for {args}"));
+            assert_eq!(details["reason"], "outside_automation_root", "{args}");
+            assert_eq!(details["access"], "read", "{args}");
+            assert_eq!(details["param"], json!(format!("/{field}")), "{args}");
+        }
+    }
+}
+
 #[test]
 fn a_dot_dot_out_of_the_write_root_is_refused() {
     let (_dir, read, write, outside) = root_layout();
