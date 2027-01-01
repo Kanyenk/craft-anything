@@ -1,4 +1,9 @@
-//! Windows only: embed the app icon and version info (VERSIONINFO) into `craft-anything.exe`.
+//! Windows only: embed the app icon, version info (VERSIONINFO) and the shared Windows manifest
+//! (`assets/windows.manifest`, also embedded by `crates/ui-egui/build.rs`) into
+//! `craft-anything.exe`. The manifest makes the loader bind COMCTL32 v6, which
+//! provides the `TaskDialog` entry points that the Windows dialog code (winsafe, used by the
+//! update and nightly helpers) imports; without it Windows refuses to start the app
+//! ("Point d'entrée introuvable: TaskDialog"). It also declares `asInvoker` and `longPathAware`.
 //!
 //! On every other target this does nothing for Windows resources. On all targets, the build
 //! channel comes from `CRAFT_ANYTHING_BUILD_CHANNEL`: `nightly-v1` compiles a Nightly build with
@@ -7,11 +12,16 @@
 #[path = "src/build_channel.rs"]
 mod build_channel;
 
+/// The one Windows application manifest, shared with ui-egui's build script; relative to this
+/// package's root, like the icons.
+const WINDOWS_MANIFEST: &str = "../../assets/windows.manifest";
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/build_channel.rs");
     println!("cargo:rerun-if-changed=../../assets/app-icon/craft-anything.ico");
     println!("cargo:rerun-if-changed=../../assets/app-icon/craft-anything-nightly.ico");
+    println!("cargo:rerun-if-changed={WINDOWS_MANIFEST}");
     println!("cargo:rerun-if-env-changed=CRAFT_ANYTHING_REQUIRE_WINRES");
     println!("cargo:rerun-if-env-changed=CRAFT_ANYTHING_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=CRAFT_ANYTHING_BUILD_CHANNEL");
@@ -46,6 +56,7 @@ fn main() {
         return;
     }
     let mut res = winresource::WindowsResource::new();
+    res.set_manifest_file(WINDOWS_MANIFEST);
     res.set_icon(build_channel::windows_icon_path(nightly))
         .set("ProductName", if nightly { "CraftAnything Nightly" } else { "Craft Anything" })
         .set(
@@ -64,6 +75,6 @@ fn main() {
             println!("cargo::error=embedding Windows resources failed: {e}");
             return;
         }
-        println!("cargo:warning=craft-anything.exe built without icon/version resources: {e}");
+        println!("cargo:warning=craft-anything.exe built without icon/version resources or its Common-Controls v6 manifest: {e}");
     }
 }

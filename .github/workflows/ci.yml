@@ -25,7 +25,22 @@ jobs:
       # Keep Ubuntu on every PR; select Windows for platform/build changes or full-ci.
       select-os: '["windows-2022"]'
       select-crates: craft-anything-platform
-      windows-command: cargo test --locked -p craft-anything-platform
+      # windows-2022 runs MSVC Rust. Besides the platform tests, run the ui-egui library tests:
+      # the test binary links the Windows dialog code and, on GNU, must start (its build needs
+      # the Common-Controls v6 manifest from assets/windows.manifest; see docs/pitfalls.md).
+      # MSVC test binaries start without the manifest, so check its bytes in the app and in the
+      # ui-egui test binary explicitly. Require the embedded Windows resources and build the
+      # app, so a build script that cannot embed the shared manifest fails the leg instead of
+      # only warning. Then read each binary's RT_MANIFEST resource and compare it with
+      # assets/windows.manifest, so a missing manifest fails even when rc.exe and the linker
+      # report success.
+      windows-env: CRAFT_ANYTHING_REQUIRE_WINRES=1
+      windows-command: |
+        cargo test --locked -p craft-anything-platform
+        cargo test --locked -p craft-anything-ui-egui --lib
+        cargo build --locked -p craft-anything
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/check-manifest.ps1
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/check-manifest.ps1 -UiTest
       # Same craft-fonts commit as release.yml.
       craft-fonts-ref: b076417b5880bd4154bd22f00695b1d28c6bea83
       packages: >-
