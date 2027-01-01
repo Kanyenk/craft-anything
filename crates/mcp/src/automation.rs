@@ -3,13 +3,13 @@
 //!
 //! How a value is found: an object key that names a path (the lists below, keys ending in one of
 //! [`PATH_SUFFIXES`], and the per-tool entries in [`KEY_ACCESS`]) is checked, and so is every path
-//! under it, through arrays and objects. The
-//! values checked are strings. A value that looks absolute (`/`, `X:\`, `X:/`, `\\`) is always
-//! checked. A relative value is resolved against the server's working directory, except where the
-//! tool resolves it somewhere else (see [`relative_is_elsewhere`]; each such exemption names the
-//! one tool it belongs to). The `build_*` tools confine their own paths to the project, so their
-//! values are not checked here at all (see [`PROJECT_CONFINED_PREFIXES`]). An inline `source`
-//! script is not a path, but only in the two tools that take one.
+//! under it, through arrays and objects. The values checked are strings. A value that looks
+//! absolute (`/`, `X:\`, `X:/`, `\\`) is always checked. A relative value is resolved against the
+//! server's working directory, except where the tool resolves it somewhere else (see
+//! [`relative_is_elsewhere`]; each such exemption names the one tool it belongs to). The `build_*`
+//! tools confine their own paths to the project, so their values are not checked here at all (see
+//! [`PROJECT_CONFINED_PREFIXES`]). An inline `source` script is not a path, but only in the two
+//! tools that take one.
 //!
 //! Which way: an output key (`output`, `save_as`, ...) needs the write root. An input key needs a
 //! read root. Any other path key needs a read root, and also the write root when the tool writes

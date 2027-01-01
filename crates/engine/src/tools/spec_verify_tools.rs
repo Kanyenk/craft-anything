@@ -646,6 +646,7 @@ mod tests {
         let redacted_match = call(&e, SPEC_WEB_REPLAY_TOOL, json!({"built": redacted_built}));
         assert_eq!(redacted_match["result"]["check"]["passed"], true, "{redacted_match}");
     }
+
     /// The branches meet on one open project and session: a REA finding proves a rule, a web
     /// replay verifies it, pseudo-C exports to a folder, and an OpenAPI client exports and reads
     /// back. The Clean room table keeps the target-touching tools behind Deep mode.
