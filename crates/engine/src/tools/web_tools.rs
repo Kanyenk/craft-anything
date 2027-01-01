@@ -309,7 +309,7 @@ fn default_entry_limit() -> usize {
 /// Read a capture file and refuse formats the built-in engine does not read.
 /// An error from reading the capture that does not repeat a hidden value, which the capture's path
 /// may contain: the code stays, and the words become generic.
-fn without_hidden_values(e: ToolError, hidden: &[String]) -> ToolError {
+pub(super) fn without_hidden_values(e: ToolError, hidden: &[String]) -> ToolError {
     let text = format!("{} {} {:?}", e.message, e.remediation.as_deref().unwrap_or(""), e.details);
     if !contains_hidden_value(&text, hidden) {
         return e;
@@ -319,7 +319,7 @@ fn without_hidden_values(e: ToolError, hidden: &[String]) -> ToolError {
     safe
 }
 
-fn read_har_file(path_text: &str, format: CaptureFormat, hidden: &[String]) -> Result<(PathBuf, Vec<u8>), ToolError> {
+pub(super) fn read_har_file(path_text: &str, format: CaptureFormat, hidden: &[String]) -> Result<(PathBuf, Vec<u8>), ToolError> {
     let (path, bytes) = abs_path(path_text, "path")
         .and_then(|path| read_capped(&path, 512 * 1024 * 1024).map(|bytes| (path, bytes)))
         .map_err(|e| without_hidden_values(e, hidden))?;
@@ -333,6 +333,47 @@ fn read_har_file(path_text: &str, format: CaptureFormat, hidden: &[String]) -> R
             .with_remediation("Export the flows to HAR first (in mitmproxy: `mitmdump -nr flows.mitm --set hardump=capture.har`), then inspect the HAR."));
     }
     Ok((path, bytes))
+}
+
+/// Counts and coverage shared by the HAR export tools (OpenAPI export and API client export).
+pub(super) struct ExportCounts {
+    pub read: u64,
+    pub skipped: u64,
+    pub truncated: bool,
+    pub literal_rejected: u64,
+}
+
+impl ExportCounts {
+    pub(super) fn from_export(exported: &Value) -> Self {
+        ExportCounts {
+            read: exported["entries_read"].as_u64().unwrap_or(0),
+            skipped: exported["entries_skipped"]["unsupported_method"].as_u64().unwrap_or(0) + exported["entries_skipped"]["no_host"].as_u64().unwrap_or(0),
+            truncated: exported["truncated"].as_bool().unwrap_or(false),
+            literal_rejected: exported["literal_segments"]["rejected_as_hidden_values"].as_u64().unwrap_or(0),
+        }
+    }
+
+    pub(super) fn coverage(&self, extra_omitted: bool) -> Coverage {
+        if self.skipped == 0 && !self.truncated && !extra_omitted {
+            Coverage { status: CoverageStatus::Complete, examined: Some(self.read), total: Some(self.read), next_offset: None }
+        } else {
+            Coverage {
+                status: CoverageStatus::Partial,
+                examined: Some(self.read.saturating_sub(self.skipped)),
+                total: Some(self.read + u64::from(self.truncated)),
+                next_offset: None,
+            }
+        }
+    }
+}
+
+/// Export a HAR capture to the OpenAPI documents shared by the export tools.
+pub(super) fn export_har_openapi(path: &Path, bytes: &[u8], hidden: &[String], literal: &[String]) -> Result<Value, ToolError> {
+    let shown_full = path.to_string_lossy();
+    let shown = if contains_hidden_value(&shown_full, hidden) { "capture" } else { shown_full.as_ref() };
+    export_openapi(bytes, hidden, literal, 500_000).map_err(|e| {
+        ToolError::new(ErrorCode::GarbledOutput, format!("{shown}: {e}")).with_remediation("Pass a HAR 1.2 file (browser dev tools: Save all as HAR).")
+    })
 }
 
 fn web_recording_show(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
@@ -406,25 +447,16 @@ pub struct OpenApiExportParams {
 fn web_openapi_export(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
     let p: OpenApiExportParams = parse_params(params)?;
     let (path, bytes) = read_har_file(&p.path, p.format, &p.hidden_values)?;
-    let r = export_openapi(&bytes, &p.hidden_values, &p.literal_segments, 500_000).map_err(|e| {
-        let shown = path.to_string_lossy();
-        let shown = if contains_hidden_value(&shown, &p.hidden_values) { "capture" } else { &shown };
-        ToolError::new(ErrorCode::GarbledOutput, format!("{shown}: {e}")).with_remediation("Pass a HAR 1.2 file (browser dev tools: Save all as HAR).")
-    })?;
+    let r = export_har_openapi(&path, &bytes, &p.hidden_values, &p.literal_segments)?;
+    let counts = ExportCounts::from_export(&r);
     let docs = r["documents"].as_array().map_or(0, Vec::len);
     let operations: u64 = r["documents"].as_array().into_iter().flatten().filter_map(|d| d["operations"].as_u64()).sum();
-    let read = r["entries_read"].as_u64().unwrap_or(0);
+    let read = counts.read;
     let file_digest = sha256_hex(&bytes);
     let digest_is_secret = p.hidden_values.contains(&file_digest);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !contains_hidden_value(n, &p.hidden_values));
-    let skipped = r["entries_skipped"]["unsupported_method"].as_u64().unwrap_or(0) + r["entries_skipped"]["no_host"].as_u64().unwrap_or(0);
-    let truncated = r["truncated"].as_bool().unwrap_or(false);
-    let r_rejected = r["literal_segments"]["rejected_as_hidden_values"].as_u64().unwrap_or(0);
-    let coverage = if skipped == 0 && !truncated {
-        Coverage { status: CoverageStatus::Complete, examined: Some(read), total: Some(read), next_offset: None }
-    } else {
-        Coverage { status: CoverageStatus::Partial, examined: Some(read.saturating_sub(skipped)), total: Some(read + u64::from(truncated)), next_offset: None }
-    };
+    let skipped = counts.skipped;
+    let r_rejected = counts.literal_rejected;
     let mut b =
         EvidenceBuilder::new("web_openapi_export", Subject { kind: "capture".into(), sha256: (!digest_is_secret).then_some(file_digest), name }, env(ctx))
             .params(json!({"format": "har", "sensitive_value_declarations": p.hidden_values.len(), "literal_segments": r["literal_segments"]["applied"], "literal_segments_rejected_as_hidden_values": r["literal_segments"]["rejected_as_hidden_values"]}))
@@ -441,7 +473,7 @@ fn web_openapi_export(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, To
                 "A recording shows what happened once: fields never seen are absent, and a field seen in every sample may still be optional on the server.",
             ))
             .limitation(Limitation::new("array_fields", "Fields inside arrays are never marked required: the outline merges the elements."))
-            .coverage(coverage);
+            .coverage(counts.coverage(false));
     if r_rejected > 0 {
         b = b.limitation(Limitation::new(
             "literal_segments_dropped",

@@ -316,7 +316,7 @@ impl Answerer for Replay {
                     headers.push(("Content-Type".into(), ct.clone()));
                 }
                 headers.push((ANSWER_HEADER.into(), "recorded".into()));
-                Response { status: f.status, headers, body: f.body }
+                Response { status: f.status, headers, body: f.body, ..Response::default() }
             }
             Answer::NoMatch(n) => {
                 log.no_answer = log.no_answer.saturating_add(1);

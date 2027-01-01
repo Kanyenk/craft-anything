@@ -1,0 +1,76 @@
+# Real export verification for generated TypeScript API clients: `tsc` must compile every client
+# and Bun must run its smoke script against the stand-in server. A skipped or failed check fails
+# this job through CRAFT_ANYTHING_REQUIRE_TYPESCRIPT_VERIFY.
+name: API client TypeScript checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/api-client-typescript.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/analysis/src/web_client.rs"
+      - "crates/analysis/src/web_client/**"
+      - "crates/engine/**"
+      - "crates/platform/**"
+  pull_request:
+    paths:
+      - ".github/workflows/api-client-typescript.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/analysis/src/web_client.rs"
+      - "crates/analysis/src/web_client/**"
+      - "crates/engine/**"
+      - "crates/platform/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-client-typescript-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  typescript:
+    name: Exported TypeScript clients
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CRAFT_ANYTHING_REQUIRE_TYPESCRIPT_VERIFY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+      - name: Install TypeScript
+        run: npm install --global typescript@5
+      - name: Show tool versions
+        run: |
+          rustc --version
+          cargo --version
+          bun --version
+          tsc --version
+      - name: Run TypeScript client checks
+        run: |
+          set +e
+          output="$(cargo test --locked -p craft-anything-engine --lib web_client 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          passed="$(printf '%s\n' "$output" | sed -n 's/^test result: .* \([0-9][0-9]*\) passed;.*$/\1/p' | awk '{ total += $1 } END { print total + 0 }')"
+          if [ "$passed" -eq 0 ]; then
+            echo "No web_client tests ran; the TypeScript verification was ignored." >&2
+            exit 1
+          fi

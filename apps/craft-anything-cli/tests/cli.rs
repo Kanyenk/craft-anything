@@ -492,6 +492,52 @@ fn parameters_can_come_from_a_pipe() {
     assert_eq!(empty.code, Some(2), "an empty pipe is an error, not a wait");
 }
 
+/// `web-api-client-credentials-set --json -` refuses bad JSON and an unknown field before it can
+/// reach the credential store: the run ends as a usage error or a bad-input error, the secret
+/// value is not echoed, and an injected traced in-memory backend records no call. A valid set and
+/// forget through the same backend prove that the trace works. The injection exists in debug
+/// builds only; release builds use the system keychain and skip this test.
+#[cfg(debug_assertions)]
+#[test]
+fn credential_set_refuses_bad_stdin_before_the_store() {
+    let cfg = tempfile::tempdir().unwrap();
+    let trace = cfg.path().join("credential-trace.txt");
+    let run = |args: &[&str], input: &[u8]| {
+        Process::new(env!("CARGO_BIN_EXE_craft-anything-cli"))
+            .args(args)
+            .env("CRAFT_ANYTHING_CONFIG_DIR", cfg.path())
+            .env(craft_anything_cli::test_credentials::TRACE_ENV, &trace)
+            .stdin_bytes(input.to_vec())
+            .timeout(Duration::from_secs(60))
+            .run()
+            .unwrap()
+    };
+    let invalid = run(&["web-api-client-credentials-set", "--json", "-"], b"not json");
+    assert_eq!(invalid.code, Some(2), "{}", invalid.stderr_text());
+    assert_eq!(invalid.stdout_text(), "", "a usage error prints nothing on stdout");
+    assert!(!invalid.stderr_text().to_lowercase().contains("keychain"), "{}", invalid.stderr_text());
+    let unknown = run(&["web-api-client-credentials-set", "--json", "-"], br#"{"api_token":"binary-secret-xyz","unexpected":1}"#);
+    assert_eq!(unknown.code, Some(1), "{}", unknown.stdout_text());
+    let v: Value = serde_json::from_slice(&unknown.stdout).unwrap();
+    assert_eq!(v["error"]["code"], "bad_input", "{v}");
+    assert!(v["error"]["message"].as_str().unwrap_or_default().contains("unexpected"), "{v}");
+    assert!(!v.to_string().contains("binary-secret-xyz"), "the secret value is not echoed: {v}");
+    let err = String::from_utf8_lossy(&unknown.stderr);
+    assert!(err.starts_with("error: ") && !err.contains("keychain"), "{err}");
+    assert!(!err.contains("binary-secret-xyz") && !String::from_utf8_lossy(&unknown.stdout).contains("binary-secret-xyz"), "the secret value is in no stream");
+    assert!(!trace.exists(), "the memory backend was not touched: {:?}", std::fs::read_to_string(&trace).ok());
+
+    let saved = run(&["web-api-client-credentials-set", "--json", "-"], br#"{"api_token":"trace-token-xyz","api_cookie":"session=trace-cookie-xyz"}"#);
+    assert!(saved.success, "{}", saved.stderr_text());
+    let v: Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!((v["result"]["api_token_stored"].as_bool(), v["result"]["api_cookie_stored"].as_bool()), (Some(true), Some(true)), "{v}");
+    let forgotten = run(&["web-api-client-credentials-forget"], b"");
+    assert!(forgotten.success, "{}", forgotten.stderr_text());
+    let log = std::fs::read_to_string(&trace).expect("the memory backend recorded the valid calls");
+    assert!(log.contains("save token") && log.contains("save cookie") && log.contains("forget all") && log.contains("load"), "{log}");
+    assert!(!log.contains("trace-token-xyz") && !log.contains("trace-cookie-xyz"), "the trace holds no secret: {log}");
+}
+
 #[test]
 fn csv_and_tsv_output_show_a_tools_rows() {
     let cfg = tempfile::tempdir().unwrap();

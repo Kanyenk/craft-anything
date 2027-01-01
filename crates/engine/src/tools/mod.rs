@@ -63,6 +63,12 @@ pub mod js_tools;
 // .NET assemblies (built-in ECMA-335 reader).
 pub mod managed_tools;
 pub mod web_tools;
+// Typed API clients written from network captures or OpenAPI documents.
+pub mod web_client_tools;
+// Offline compile and stand-in check of exported API clients.
+mod web_client_verify;
+// One isolated live call of an exported API client, with credentials from the environment.
+mod web_client_call;
 // Browser via the Chrome DevTools Protocol (loopback CDP): transport and shared helpers.
 pub mod web_common;
 // Browser (CDP) tools: passive inspection, bundle analysis, screenshots, comparisons, walkthroughs.
@@ -127,6 +133,7 @@ pub fn all() -> Vec<crate::ToolSpec> {
     v.extend(artifact_tools::specs());
     v.extend(js_tools::specs());
     v.extend(web_tools::specs());
+    v.extend(web_client_tools::specs());
     v.extend(browser_tools::specs());
     v.extend(website_tools::specs());
     v.extend(site_sign_in::specs());

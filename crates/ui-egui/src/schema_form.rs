@@ -24,7 +24,9 @@ pub enum FieldKind {
     Integer,
     Number,
     Bool,
-    /// Arrays and objects, edited as JSON.
+    /// Arrays of strings, edited as a comma or newline separated list.
+    List,
+    /// Other arrays and objects, edited as JSON.
     Json,
 }
 
@@ -61,6 +63,7 @@ fn kind_of(schema: &Value, v: &Value) -> (FieldKind, Vec<String>) {
         "integer" => FieldKind::Integer,
         "number" => FieldKind::Number,
         "boolean" => FieldKind::Bool,
+        "array" if v.get("items").and_then(|i| i.get("type")).and_then(Value::as_str) == Some("string") => FieldKind::List,
         "array" | "object" => FieldKind::Json,
         _ => FieldKind::Text,
     };
@@ -116,6 +119,18 @@ pub fn build(fields: &[Field], values: &BTreeMap<String, String>) -> Result<Valu
                 Value::from(n.ok_or_else(|| format!("{} {}", f.name, tr("must be a whole number")))?)
             }
             FieldKind::Number => Value::from(raw.parse::<f64>().map_err(|_| format!("{} {}", f.name, tr("must be a number")))?),
+            FieldKind::List => {
+                if raw.starts_with('[') || raw.starts_with('{') {
+                    let parsed: Value = serde_json::from_str(raw).map_err(|e| format!("{}: {e}", f.name))?;
+                    if !parsed.is_array() {
+                        let must_be_a_list = tr("must be a list");
+                        return Err(format!("{} {must_be_a_list}", f.name));
+                    }
+                    parsed
+                } else {
+                    Value::Array(raw.split([',', '\n', '\r']).map(str::trim).filter(|s| !s.is_empty()).map(|s| Value::String(s.to_string())).collect())
+                }
+            }
             FieldKind::Json => serde_json::from_str(raw).map_err(|e| format!("{}: {e}", f.name))?,
         };
         m.insert(f.name.clone(), v);
@@ -173,6 +188,7 @@ pub fn show(ui: &mut Ui, fields: &[Field], values: &mut BTreeMap<String, String>
                         let hint = match f.kind {
                             FieldKind::Integer => "0x… or number",
                             FieldKind::Number => "number",
+                            FieldKind::List => "a, b, …",
                             _ => "",
                         };
                         ui.add(widgets::field(ui, v, hint).desired_width(320.0));
@@ -222,7 +238,7 @@ mod tests {
         assert_eq!(by("limit").kind, FieldKind::Integer);
         assert_eq!(by("addr").kind, FieldKind::Integer);
         assert_eq!(by("mode").choices, vec!["fast", "deep"]);
-        assert_eq!(by("tags").kind, FieldKind::Json);
+        assert_eq!(by("tags").kind, FieldKind::List);
         let mut v = BTreeMap::new();
         assert!(build(&f, &v).is_err(), "path is required");
         v.insert("path".into(), "/tmp/a".into());
@@ -231,6 +247,11 @@ mod tests {
         v.insert("tags".into(), "[\"a\"]".into());
         let p = build(&f, &v).unwrap();
         assert_eq!(p, json!({"path": "/tmp/a", "limit": 16, "verbose": true, "tags": ["a"]}));
+        v.insert("tags".into(), "a, b\nc".into());
+        let p = build(&f, &v).unwrap();
+        assert_eq!(p["tags"], json!(["a", "b", "c"]));
+        v.insert("tags".into(), "{\"a\":1}".into());
+        assert!(build(&f, &v).is_err());
         v.insert("limit".into(), "lots".into());
         assert!(build(&f, &v).is_err());
         assert!(fields(&json!(null)).is_empty());

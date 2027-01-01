@@ -11,16 +11,10 @@ use serde_json::Value;
 pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) {
     let t = Tokens::get(ui.ctx());
     let col = confidence_color(Some(e.confidence));
-    let frame = egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.r_lg()).inner_margin(Margin::same(if dense {
-        10
-    } else {
-        14
-    }));
-    frame.show(ui, |ui| {
+    let pad: i8 = if dense { 10 } else { 14 };
+    let frame = egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.r_lg()).inner_margin(Margin::same(pad));
+    let shown = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        // A thin confidence stripe on the left edge.
-        let r = ui.max_rect();
-        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() - 8.0, r.top() + 2.0), egui::pos2(r.left() - 5.0, r.bottom() - 2.0)), 2.0, col);
         ui.horizontal(|ui| {
             widgets::confidence_badge(ui, Some(e.confidence));
             ui.label(RichText::new(nice_operation(&e.operation)).font(theme::medium(theme::CAPTION)).color(t.text_dim));
@@ -45,6 +39,13 @@ pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) {
                 details(ui, e, &t);
             });
     });
+    // A thin confidence stripe on the left edge, kept inside the card's own rect (the inner
+    // `ui.max_rect()` reaches past the card into whatever follows it).
+    let pad = f32::from(pad);
+    let card = shown.response.rect;
+    let stripe =
+        egui::Rect::from_min_max(egui::pos2(card.left() + pad - 7.0, card.top() + pad + 3.0), egui::pos2(card.left() + pad - 4.0, card.bottom() - pad - 3.0));
+    ui.painter().rect_filled(stripe, 2.0, col);
 }
 
 fn details(ui: &mut Ui, e: &Evidence, t: &Tokens) {

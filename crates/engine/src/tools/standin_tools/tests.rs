@@ -343,7 +343,7 @@ fn the_log_of_unanswered_requests_cannot_grow_without_end() {
     let replay = Replay { standin: StandIn::default(), state: Mutex::default() };
     let long = "x".repeat(10_000);
     for i in 0..(MAX_MISSING + 25) {
-        let r = Request { method: "GET".into(), path: format!("/{i}/{long}"), query: String::new(), body: Vec::new() };
+        let r = Request { method: "GET".into(), path: format!("/{i}/{long}"), query: String::new(), headers: Vec::new(), body: Vec::new() };
         assert_eq!(replay.answer(&r).status, 404);
     }
     let guard = replay.state.lock().unwrap();
@@ -356,7 +356,13 @@ fn the_log_of_unanswered_requests_cannot_grow_without_end() {
 #[test]
 fn secret_shaped_paths_are_not_logged() {
     let replay = Replay { standin: StandIn::default(), state: Mutex::default() };
-    let r = Request { method: "GET".into(), path: "/reset/sk-test-in-a-path-1234/done".into(), query: String::new(), body: b"sk-test-in-a-body-1234".to_vec() };
+    let r = Request {
+        method: "GET".into(),
+        path: "/reset/sk-test-in-a-path-1234/done".into(),
+        query: String::new(),
+        headers: Vec::new(),
+        body: b"sk-test-in-a-body-1234".to_vec(),
+    };
     let response = replay.answer(&r);
     assert!(!String::from_utf8_lossy(&response.body).contains("sk-test"));
     let guard = replay.state.lock().unwrap();

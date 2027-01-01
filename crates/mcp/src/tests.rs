@@ -298,6 +298,50 @@ fn memory_tools_work_over_mcp() {
     assert_eq!(response(&out, 1)["result"]["isError"], false);
 }
 
+/// The API client credentials tools work through MCP with their JSON-RPC arguments and results,
+/// using the session's in-memory credential store: save both values, then forget both.
+#[test]
+fn api_client_credentials_set_then_forget_over_mcp() {
+    use craft_anything_platform::api_credentials::{ApiCredentialStore, StoredApiCredentials};
+
+    let store = ApiCredentialStore::memory();
+    let mut session = craft_anything_engine::testing::session();
+    session.ext.insert(Arc::new(store.clone()));
+    let server = test_server(Arc::new(Engine::new(session)), ServerOptions { all_tools: true, ..Default::default() });
+    let listed = server.handle_request("tools/list", &json!({})).unwrap();
+    let names: Vec<&str> = listed["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(names.contains(&"web_api_client_credentials_set") && names.contains(&"web_api_client_credentials_forget"), "{listed}");
+
+    let set = server.tools_call(
+        &json!(1),
+        &json!({
+            "name": "web_api_client_credentials_set",
+            "arguments": {
+                "api_token": "  mcp-token-secret-xyz  ",
+                "api_cookie": "  session=mcp-cookie-secret-xyz; theme=dark  "
+            }
+        }),
+        &CancelToken::default(),
+    );
+    let result = &set["result"];
+    assert_eq!(result["isError"], false, "{set}");
+    assert_eq!(result["structuredContent"]["result"]["api_token_stored"], true, "{set}");
+    assert_eq!(result["structuredContent"]["result"]["api_cookie_stored"], true, "{set}");
+    assert!(!set.to_string().contains("mcp-token-secret-xyz") && !set.to_string().contains("mcp-cookie-secret-xyz"), "{set}");
+    assert_eq!(
+        store.load().unwrap(),
+        StoredApiCredentials { token: Some("mcp-token-secret-xyz".into()), cookie: Some("session=mcp-cookie-secret-xyz; theme=dark".into()) }
+    );
+
+    let forget = server.tools_call(&json!(2), &json!({"name": "web_api_client_credentials_forget", "arguments": {}}), &CancelToken::default());
+    let result = &forget["result"];
+    assert_eq!(result["isError"], false, "{forget}");
+    assert_eq!(result["structuredContent"]["result"]["forgotten"], true, "{forget}");
+    assert_eq!(result["structuredContent"]["result"]["api_token_stored"], false, "{forget}");
+    assert_eq!(result["structuredContent"]["result"]["api_cookie_stored"], false, "{forget}");
+    assert!(store.load().unwrap().is_empty());
+}
+
 fn test_server(engine: Arc<Engine>, opts: ServerOptions) -> Server {
     Server::new(engine, opts, Box::new(Buf::default()))
 }

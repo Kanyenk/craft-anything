@@ -181,6 +181,7 @@ fn sandbox() -> (tempfile::TempDir, crate::Context) {
             dir.path().join("home").display().to_string(),
         ]),
         stdin: None,
+        api_credentials: None,
         // Nothing installed here, whatever this computer has.
         detected: Some(Default::default()),
         interrupt: crate::Interrupt::new(),
@@ -786,6 +787,91 @@ fn a_key_is_read_from_the_given_input() {
     add.extend(["http://127.0.0.1:9/v1", "--key-stdin"]);
     let none = invoke_in(&with_input(&cx, ""), &add);
     assert_eq!(none.code, 2, "{}", none.err);
+}
+
+/// `web-api-client-credentials-set --json -` reads `API_TOKEN` and `API_COOKIE` JSON from the
+/// given input (the pipe), saves them in the session's credential store without printing them,
+/// and `web-api-client-credentials-forget` removes both. Runs in-process (`run_in`) so the store
+/// can be the in-memory one instead of this computer's keychain.
+#[test]
+fn api_client_credentials_are_set_from_json_on_stdin_and_forgotten() {
+    use craft_anything_platform::api_credentials::{ApiCredentialStore, StoredApiCredentials};
+
+    let (_dir, cx) = sandbox();
+    let store = ApiCredentialStore::memory();
+    let cx = crate::Context { api_credentials: Some(store.clone()), ..cx };
+    let params = serde_json::json!({
+        "api_token": "  cli-stdin-token-secret-xyz  ",
+        "api_cookie": "  session=cli-stdin-cookie-secret-xyz; theme=dark  ",
+    })
+    .to_string();
+    let set = invoke_in(&with_input(&cx, &params), &["web-api-client-credentials-set", "--json", "-"]);
+    assert_eq!(set.code, 0, "{}", set.err);
+    let saved = json(&set);
+    assert_eq!(saved["result"]["api_token_stored"], true, "{saved}");
+    assert_eq!(saved["result"]["api_cookie_stored"], true, "{saved}");
+    for secret in ["cli-stdin-token-secret-xyz", "cli-stdin-cookie-secret-xyz"] {
+        assert!(!set.out.contains(secret) && !set.err.contains(secret), "{secret} reached the output: {}{}", set.out, set.err);
+    }
+    assert_eq!(
+        store.load().unwrap(),
+        StoredApiCredentials { token: Some("cli-stdin-token-secret-xyz".into()), cookie: Some("session=cli-stdin-cookie-secret-xyz; theme=dark".into()) }
+    );
+
+    let forget = invoke_in(&with_input(&cx, "{}"), &["web-api-client-credentials-forget", "--json", "-"]);
+    assert_eq!(forget.code, 0, "{}", forget.err);
+    let forgotten = json(&forget);
+    assert_eq!(forgotten["result"]["forgotten"], true, "{forgotten}");
+    assert_eq!(forgotten["result"]["api_token_stored"], false, "{forgotten}");
+    assert_eq!(forgotten["result"]["api_cookie_stored"], false, "{forgotten}");
+    assert!(store.load().unwrap().is_empty());
+}
+
+/// Bad `set` and `forget` parameters through `--json -` are refused before the credential store
+/// is touched, and the error output names no secret value.
+#[test]
+fn api_client_credentials_errors_from_json_on_stdin_do_not_touch_the_store() {
+    use craft_anything_platform::api_credentials::{ApiCredentialStore, CredentialBackend, CredentialSlot, StoredApiCredentials};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingBackend(Arc<AtomicUsize>);
+    impl CredentialBackend for CountingBackend {
+        fn load(&self) -> Result<StoredApiCredentials, String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(StoredApiCredentials::default())
+        }
+        fn save(&self, _: CredentialSlot, _: &str) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn forget_all(&self) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let touches = Arc::new(AtomicUsize::new(0));
+    let store = ApiCredentialStore::with_backend(Arc::new(CountingBackend(Arc::clone(&touches))));
+    let (_dir, cx) = sandbox();
+    let cx = crate::Context { api_credentials: Some(store), ..cx };
+    let set = ["web-api-client-credentials-set", "--json", "-"];
+    let forget = ["web-api-client-credentials-forget", "--json", "-"];
+    for (args, input) in [
+        (&set[..], "{}"),
+        (&set, r#"{"api_token":"   ","api_cookie":"  "}"#),
+        (&set, r#"{"api_token":"secret-token\nX: y","api_cookie":"session=secret-cookie"}"#),
+        (&set, r#"{"api_token":"secret-token","unexpected":1}"#),
+        (&forget, r#"{"api_token":"secret-token"}"#),
+    ] {
+        let r = invoke_in(&with_input(&cx, input), args);
+        assert_eq!(r.code, 1, "{args:?} {input}: {}", r.err);
+        let v = json(&r);
+        assert_eq!(v["error"]["code"], "bad_input", "{args:?} {input}: {v}");
+        assert!(!v.to_string().contains("secret-token") && !v.to_string().contains("secret-cookie"), "{args:?} {input}: {v}");
+        assert!(!r.err.contains("secret-token") && !r.err.contains("secret-cookie"), "{args:?} {input}: {}", r.err);
+        assert_eq!(touches.load(Ordering::SeqCst), 0, "{args:?} {input}: the credential store was touched");
+    }
 }
 
 #[test]

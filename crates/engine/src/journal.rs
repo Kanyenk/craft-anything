@@ -46,13 +46,51 @@ pub fn bounded(v: &Value) -> Value {
 }
 
 /// Field names whose values are secrets and never written to the journal.
-const SECRET_FIELDS: &[&str] =
-    &["api_key", "apikey", "secret", "password", "passphrase", "token", "access_token", "refresh_token", "authorization", "private_key", "hidden_values"];
+const SECRET_FIELDS: &[&str] = &[
+    "api_key",
+    "apikey",
+    "secret",
+    "password",
+    "passphrase",
+    "token",
+    "cookie",
+    "access_token",
+    "refresh_token",
+    "authorization",
+    "private_key",
+    "hidden_values",
+    // A request body sent to a real service can hold a password or another credential; the
+    // call's own journal entry keeps no body value either.
+    "body",
+];
+
+/// A name in the form `SECRET_NAMES` matches: lower-case, with dashes, spaces and camelCase
+/// humps read as word breaks (`apiCookie`, `api-cookie` and `api_cookie` all become `api_cookie`).
+fn normalized_secret_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 2);
+    let mut prev_lower = false;
+    for ch in name.trim().chars() {
+        if ch == '-' || ch == ' ' {
+            out.push('_');
+            prev_lower = false;
+        } else if ch.is_ascii_uppercase() {
+            if prev_lower {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+            prev_lower = false;
+        } else {
+            out.push(ch.to_ascii_lowercase());
+            prev_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        }
+    }
+    out
+}
 
 /// A field name that names a credential: `api_key`, header forms such as `X-Api-Key`,
 /// `X-Auth-Token` and `Private-Token`, and env-style names such as `OPENROUTER_API_KEY`.
 fn is_secret_field(name: &str) -> bool {
-    let name = name.trim().to_ascii_lowercase().replace('-', "_");
+    let name = normalized_secret_name(name);
     if SECRET_FIELDS.iter().any(|s| name == *s) {
         return true;
     }
@@ -69,11 +107,24 @@ pub fn redacted(v: &Value) -> Value {
 }
 
 /// Names whose value is a secret when they end a `name=value` or `name: value`.
-const SECRET_NAMES: &[&str] =
-    &["token", "secret", "password", "passwd", "passphrase", "apikey", "api_key", "api-key", "credential", "credentials", "authorization", "private_key"];
+const SECRET_NAMES: &[&str] = &[
+    "token",
+    "cookie",
+    "secret",
+    "password",
+    "passwd",
+    "passphrase",
+    "apikey",
+    "api_key",
+    "api-key",
+    "credential",
+    "credentials",
+    "authorization",
+    "private_key",
+];
 
 fn is_secret_name(name: &str) -> bool {
-    let name = name.trim_start_matches('-').trim_matches(|c| c == '"' || c == '\'').to_ascii_lowercase();
+    let name = normalized_secret_name(name.trim_start_matches('-').trim_matches(|c| c == '"' || c == '\''));
     SECRET_NAMES.iter().any(|s| name == *s || name.ends_with(&format!("_{s}")) || name.ends_with(&format!("-{s}")) || name.ends_with(&format!(".{s}")))
 }
 
@@ -164,8 +215,9 @@ pub fn journal_dir(project_root: &Path) -> PathBuf {
     project_root.join("journal")
 }
 
-/// Append one entry (an object) to today's journal file. Adds `ts` and `time` fields.
-pub fn append(project_root: &Path, kind: &str, entry: Value) {
+/// Append one entry (an object) to today's journal file. Adds `ts` and `time` fields. Returns
+/// whether the entry reached the file; a failure is logged and never fails the caller.
+pub fn append(project_root: &Path, kind: &str, entry: Value) -> bool {
     let (secs, date, time) = now_utc();
     let mut map = match entry {
         Value::Object(m) => m,
@@ -181,7 +233,7 @@ pub fn append(project_root: &Path, kind: &str, entry: Value) {
     let dir = journal_dir(project_root);
     let mut line = match serde_json::to_string(&Value::Object(map)) {
         Ok(l) => l,
-        Err(_) => return,
+        Err(_) => return false,
     };
     // `write_all` can split a record into several writes, so every writer and reader takes the day
     // file's lock; another process appending at the same time waits for the whole record. A file
@@ -194,8 +246,12 @@ pub fn append(project_root: &Path, kind: &str, entry: Value) {
         }
         f.write_all(line.as_bytes())
     });
-    if let Err(e) = result {
-        log::warn!("journal write failed: {e}");
+    match result {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("journal write failed: {e}");
+            false
+        }
     }
 }
 
@@ -259,6 +315,9 @@ mod tests {
         for (line, gone) in [
             ("curl -H \"Authorization: Bearer abc123def\" https://x.test", "abc123def"),
             ("curl -H \"x-api-key: hunter2hunter2\" https://x.test", "hunter2hunter2"),
+            ("curl -H \"Cookie: session=abc123\" https://x.test", "abc123"),
+            ("apiCookie=abc123", "abc123"),
+            ("Set-Cookie: sid=xyz789; HttpOnly", "xyz789"),
             ("GITHUB_TOKEN=abc123 cargo publish", "abc123"),
             ("tool --password hunter2 --verbose", "hunter2"),
             ("tool --api-key=hunter2", "hunter2"),
@@ -300,6 +359,9 @@ mod tests {
         let named = bounded(&json!({"path": "a.har", "hidden_values": ["pat@example.test", "tok-fake"]}));
         assert_eq!(named["hidden_values"], "(redacted)", "values a caller asks to hide");
         assert_eq!(named["path"], "a.har");
+        let call = bounded(&json!({"operation": "login", "body": "{\"password\":\"hunter2\"}"}));
+        assert_eq!(call["body"], "(redacted)", "a request body can hold a credential");
+        assert_eq!(call["operation"], "login");
         // Plugin headers and env values use header-style and env-style names.
         let headers = bounded(&json!({"headers": {"X-Api-Key": "a", "X-Auth-Token": "b", "Private-Token": "c"}}));
         for key in ["X-Api-Key", "X-Auth-Token", "Private-Token"] {
@@ -308,6 +370,14 @@ mod tests {
         let env = bounded(&json!({"env": {"OPENROUTER_API_KEY": "k", "MAX_TOKENS": "100"}}));
         assert_eq!(env["env"]["OPENROUTER_API_KEY"], "(redacted)");
         assert_eq!(env["env"]["MAX_TOKENS"], "100", "a count is not a credential");
+        let stored = bounded(&json!({"api_token": "tok-stored-secret", "api_cookie": "session=cookie-secret-xyz"}));
+        assert_eq!(stored["api_token"], "(redacted)");
+        assert_eq!(stored["api_cookie"], "(redacted)");
+        assert!(!stored.to_string().contains("cookie-secret-xyz"));
+        let camel = bounded(&json!({"apiCookie": "session=camel-cookie-secret", "apiToken": "camel-token-secret"}));
+        assert_eq!(camel["apiCookie"], "(redacted)");
+        assert_eq!(camel["apiToken"], "(redacted)");
+        assert!(!camel.to_string().contains("camel-cookie-secret") && !camel.to_string().contains("camel-token-secret"));
     }
 
     use super::*;
