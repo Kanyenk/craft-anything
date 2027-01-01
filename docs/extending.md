@@ -59,6 +59,41 @@ the next start its tools are offered everywhere, in a toolset of their own (MCP 
 - Tool ids are `<plugin id>_<tool name>`, lower-cased with `_` for anything else; a clash is skipped
   and logged.
 
+### Web replay verification
+
+`core_spec_web_record` turns a successful `web_walkthrough_record` run on the original site (run
+with `screenshot_each_step` and per-step DOM or accessibility capture) into `web-replay.json`
+plus the original's screenshots under `web-replay/`. Each given action must match the original
+run's recorded `action_params` (kind and fields; a mismatch or a missing action description is
+refused with the step number), and the recording keeps the evidence's scrubbed parameters, so
+declared secrets stay redacted in `web-replay.json` and in replay reports.
+`core_spec_web_replay` compares that recording with a `web_walkthrough_record` run of the same
+actions on the rebuilt site. The browser is driven by `web_walkthrough_record` in both runs (it
+needs consent and Deep mode); `core_spec_web_replay` only compares evidence, so it needs no
+browser and Clean room allows it. Run both walkthroughs in fresh browser profiles; a click waits
+up to half a second for a navigation to start and, when one starts, waits for the page to load
+before its capture. A `goto` on the rebuilt side may use the rebuilt origin: its URL compares by
+path and query. Every step checks its action's kind and parameters (`action_params` in the
+walkthrough evidence; a changed kind, changed parameters or a rebuilt run that carries no
+parameters is a gap), its screenshot pixel by pixel (a changed screen reports the differing
+pixels, fraction and bounding box), its visible text lines, its URL path and query and the step
+status; an extra rebuilt step, a missing step, an aborted rebuilt run or a changed browser
+environment is also a gap. A value the rebuilt run redacted (a declared secret) matches any
+recorded value. A failed replay (extra or missing step, aborted run, changed environment,
+missing screenshot) never reports a score of 100%. The full report is saved once, in
+`web-replay-report.json`.
+
+The check is stored in `<project>/spec-checks.json` and takes `rule_ids` to link the rules it
+verifies. For each rule and kind, the latest linked check counts (so a rerun after a fix replaces
+an earlier failure). A web replay row there keeps only the scenario, tolerance, counts and a
+pointer to `web-replay-report.json`, not a second copy of the report. `claims.json` and
+`spec.md` give every rule a `verification` status: `verified` (a linked check passed), `gap` (a
+linked check failed, or the rule is only an assumption), or `untested` (proved, no linked check
+yet), with its evidence origins (`ca` or `unavailable`), and cite the latest linked spec check
+(`spec_checks`: id, kind, passed, score, summary, at). `spec.md` lists each linked check with
+its result and score. The web replay tools touch only project files and recorded evidence, so
+Clean room allows them. They live in `crates/engine/src/tools/spec_verify_tools.rs`.
+
 ## Plugins: WASM components
 
 A build with `--features wasm-plugins` (it compiles wasmtime, so it's off by default) also loads

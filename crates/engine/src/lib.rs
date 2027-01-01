@@ -33,6 +33,8 @@ pub mod registry;
 pub mod self_test;
 pub mod session;
 pub mod settings;
+pub mod spec;
+pub mod spec_checks;
 pub mod target;
 #[doc(hidden)]
 pub mod testing;
@@ -42,6 +44,7 @@ pub mod toolchains;
 pub mod tools;
 pub mod versioned;
 pub mod wasm_plugins;
+pub mod web_replay;
 pub mod workspace;
 
 pub use craft_anything_evidence as evidence;

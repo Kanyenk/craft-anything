@@ -36,6 +36,8 @@ pub const TOOLS: &[&str] = &[
     "core_finding_record",
     "core_finding_edit",
     "core_handoff_write",
+    "core_spec_web_record",
+    "core_spec_web_replay",
     "core_journal_read",
     "core_report_save",
     "core_report_write",
