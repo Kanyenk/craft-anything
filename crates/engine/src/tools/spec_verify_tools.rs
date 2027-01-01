@@ -646,6 +646,93 @@ mod tests {
         let redacted_match = call(&e, SPEC_WEB_REPLAY_TOOL, json!({"built": redacted_built}));
         assert_eq!(redacted_match["result"]["check"]["passed"], true, "{redacted_match}");
     }
+    /// The branches meet on one open project and session: a REA finding proves a rule, a web
+    /// replay verifies it, pseudo-C exports to a folder, and an OpenAPI client exports and reads
+    /// back. The Clean room table keeps the target-touching tools behind Deep mode.
+    #[test]
+    fn branch_seams_share_one_project_from_rea_to_replay_pseudocode_and_api_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::create(dir.path(), "Probe", "Recreate the program and its site", TargetRef::None).unwrap();
+        let (e, project) = open_workspace_project(&ws);
+
+        // REA evidence leads to a proved rule written by core_spec_write.
+        let evidence_id = import_rea(&e, &dir);
+        call(&e, "core_finding_record", json!({"statement": "The program imports CreateFileW.", "evidence_ids": [evidence_id], "confidence": "derived"}));
+        let written = call(&e, SPEC_WRITE_TOOL, json!({}));
+        assert_eq!(written["result"]["proved_rules"], 1, "{written}");
+        assert!(project.root.join(spec::SPEC_FILE).is_file());
+
+        // Web replay links a passing rebuilt walkthrough to the same rule and keeps its report.
+        let png = tiny_png([250, 250, 250, 255]);
+        let html = "<h1>Welcome</h1><p>Original text</p>";
+        let actions = json!([{"step_id": "home", "kind": "goto", "url": "http://original.test/"}]);
+        let original = synthetic_walkthrough(&png, html, "http://original.test/");
+        let recorded = call(&e, SPEC_WEB_RECORD_TOOL, json!({"scenario": "seam", "actions": actions, "original": original}));
+        assert_eq!(recorded["result"]["steps"], 1, "{recorded}");
+        let built = synthetic_walkthrough(&png, html, "http://built.test/");
+        let replayed = call(&e, SPEC_WEB_REPLAY_TOOL, json!({"built": built, "rule_ids": ["fnd_1"]}));
+        assert_eq!(replayed["result"]["check"]["passed"], true, "{replayed}");
+        assert_eq!(replayed["result"]["check"]["rule_ids"], json!(["fnd_1"]), "{replayed}");
+        assert!(project.root.join(crate::web_replay::WEB_REPLAY_REPORT_FILE).is_file());
+        let doc: Value = serde_json::from_slice(&std::fs::read(project.root.join(spec::CLAIMS_FILE)).unwrap()).unwrap();
+        assert_eq!(doc["claims"][0]["verification"], "verified", "{doc}");
+        assert_eq!(doc["claims"][0]["spec_checks"][0]["kind"], "web_replay", "{doc}");
+
+        // Pseudo-C from the session ledger writes to a folder with its header and whole text.
+        let code = "int seam(void) {\n    return 7;\n}";
+        let ev = EvidenceBuilder::new(
+            "native_function_pseudocode",
+            Subject { kind: "native".into(), sha256: None, name: Some("seam.exe".into()) },
+            Environment::builtin(true),
+        )
+        .summary("Pseudo-C for the seam test.")
+        .result(json!({"function": "seam", "entry": "0x1000", "engine": "zword", "pseudo_code": code}))
+        .build()
+        .unwrap();
+        let pseudo_id = ev.id.clone();
+        e.session().record(ev).unwrap();
+        let pseudo_dir = project.root.join("pseudo-c");
+        let exported = call(&e, "native_pseudocode_export", json!({"evidence_id": pseudo_id, "folder": pseudo_dir}));
+        assert_eq!(exported["result"]["count"], 1, "{exported}");
+        let file = exported["result"]["written"][0]["path"].as_str().expect("the written file path");
+        assert!(std::path::Path::new(file).ends_with("1000_seam.c"), "{exported}");
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(
+            text.contains("// Function: seam") && text.contains("// Address: 0x1000") && text.contains("// Engine: zword") && text.contains(code),
+            "{text}"
+        );
+
+        // An OpenAPI description exports a typed client that reads back with no missing file.
+        let openapi = dir.path().join("openapi.json");
+        std::fs::write(
+            &openapi,
+            serde_json::to_vec(&json!({
+                "openapi": "3.0.3",
+                "info": {"title": "Seam API", "version": "1"},
+                "paths": {"/ping": {"get": {"responses": {"200": {"description": "ok"}}}}}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let client_dir = dir.path().join("api-client");
+        let exported = call(&e, "web_api_client_export", json!({"path": openapi, "output_directory": client_dir}));
+        assert_eq!(exported["result"]["source_format"], "openapi", "{exported}");
+        assert_eq!(exported["result"]["operations_total"], 1, "{exported}");
+        assert!(client_dir.join("clients/api/client.py").is_file(), "{exported}");
+        assert!(client_dir.join("manifest.json").is_file(), "{exported}");
+        let shown = call(&e, "web_api_client_show", json!({"output_directory": client_dir}));
+        assert_eq!(shown["result"]["source_format"], "openapi", "{shown}");
+        assert_eq!(shown["result"]["operations_total"], 1, "{shown}");
+        assert_eq!(shown["result"]["missing_files"], json!([]), "{shown}");
+
+        // The Clean room table keeps pseudo-C export and web replay checks, and refuses the rest.
+        assert!(crate::clean_room::allows("native_pseudocode_export"));
+        assert!(crate::clean_room::allows("core_spec_web_record"));
+        assert!(crate::clean_room::allows("core_spec_web_replay"));
+        assert!(!crate::clean_room::allows("web_api_client_export"));
+        assert!(!crate::clean_room::allows("core_spec_function_match"));
+    }
+
     #[test]
     fn function_match_scores_key_functions_and_sets_rule_verification() {
         use craft_anything_testkit::program_facts as pf;
