@@ -1,5 +1,8 @@
-//! Render the study preparation card and the "Build anyway" dialog of a blocked target project.
+//! Render the study preparation card and its dialogs of a blocked target project, and force the
+//! build from the dialog so the blocked build starts again.
 
+use craft_anything_ai::rebuild::{RunSet, StandIns};
+use craft_anything_ai::{AiConfig, BackendConfig, BackendEntry, BackendKind};
 use craft_anything_engine::Mode;
 use craft_anything_engine::evidence::{Confidence, Environment, EvidenceBuilder, Severity, Subject, Unknown};
 use craft_anything_engine::project::{Project, Purpose};
@@ -8,6 +11,17 @@ use craft_anything_ui_egui::project::Facts;
 use craft_anything_ui_egui::{CraftApp, demo};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use std::time::{Duration, Instant};
+
+/// Save rendered PNGs for a visual check when `CRAFT_PREP_SHOTS` names an output folder.
+fn shot(h: &mut Harness<'_, CraftApp>, name: &str) {
+    if let Some(dir) = std::env::var_os("CRAFT_PREP_SHOTS") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = h.render().expect("render the preparation UI");
+        image.save(dir.join(format!("{name}.png"))).unwrap();
+    }
+}
 
 /// A blocked target project shows "Study not ready"; its "Build anyway" dialog renders and keeps
 /// its button disabled while no reason is entered (empty or spaces only).
@@ -30,12 +44,14 @@ fn study_not_ready_card_and_build_anyway_modal_need_a_reason() {
     h.get_by_label("Study preparation");
     h.get_by_label("Study not ready");
     h.get_by_label("Build anyway…");
+    shot(&mut h, "01-blocked-card");
     h.render().expect("render the blocked project card");
 
     h.get_by_label("Build anyway…").click();
     h.run_steps(4);
     h.get_by_label("The study is not ready. The build starts anyway and the decision is saved in the project with your reason.");
     h.get_by_label("Reason");
+    shot(&mut h, "02-build-anyway-modal");
     h.render().expect("render the Build anyway dialog");
     let disabled = |h: &Harness<'_, CraftApp>| h.get_by_role_and_label(egui::accesskit::Role::Button, "Build anyway").accesskit_node().is_disabled();
     assert!(disabled(&h), "Build anyway is disabled without a reason");
@@ -134,6 +150,7 @@ fn study_details_guidance_and_an_expired_decision_are_shown() {
     h.get_by_label(&ev_label).click();
     h.run_steps(2);
     assert!(!save_disabled(&h), "Save the rule enables once a statement and evidence are given");
+    shot(&mut h, "03-rule-modal");
     h.get_by_label("Cancel").click();
     h.run_steps(2);
 
@@ -146,5 +163,67 @@ fn study_details_guidance_and_an_expired_decision_are_shown() {
     let resolve_disabled =
         |h: &Harness<'_, CraftApp>| h.get_by_role_and_label(egui::accesskit::Role::Button, "Mark as resolved").accesskit_node().is_disabled();
     assert!(resolve_disabled(&h), "Mark as resolved is disabled without a resolution and evidence");
+    shot(&mut h, "04-resolve-modal");
     h.render().expect("render the Resolve question dialog");
+}
+
+/// The "Build anyway" dialog on a blocked project saves the person's decision and starts the
+/// blocked build again.
+#[test]
+fn build_anyway_modal_restarts_the_blocked_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target.bin");
+    std::fs::write(&target, b"MZ").unwrap();
+    let ws = Workspace::create(&dir.path().join("projects"), "Probe", "Study a program", TargetRef::Local { path: target }).unwrap();
+    let project = Project::create(&ws.investigation_dir(), "Probe", Purpose::default()).unwrap();
+    let ev = EvidenceBuilder::new(
+        "inspect_pe_imports",
+        Subject { kind: "native".into(), sha256: None, name: Some("target.exe".into()) },
+        Environment::builtin(true),
+    )
+    .summary("Imports listed.")
+    .confidence(Confidence::Derived)
+    .build()
+    .unwrap();
+    project.store_evidence(&ev).unwrap();
+    let project_root = ws.root.clone();
+    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).with_max_steps(64).build_eframe(move |cc| {
+        CraftApp::setup_context(&cc.egui_ctx);
+        let mut app = demo::app(demo::engine(Mode::Beginner, true));
+        let backend =
+            BackendConfig { name: "Agent".into(), kind: BackendKind::AgentCli, model: "claude-code".into(), base_url: None, ssh_host: None, enabled: true };
+        let mut cfg = AiConfig::default();
+        cfg.upsert(BackendEntry { config: backend.clone(), options: Default::default() });
+        app.hub.save_config(&cfg).unwrap();
+        app.backends = vec![backend];
+        app.runs = RunSet::new(1).with_starter(StandIns::new().starter());
+        demo::fill_project(&mut app);
+        app.workspace = Some(ws.clone());
+        app.facts = Facts::read(&ws, None, &app.cargo_env);
+        app
+    });
+    h.run_steps(6);
+    h.get_by_label("Study not ready");
+    h.get_by_label("Build anyway…");
+    h.get_by_label("Record a rule…");
+
+    // Fill the required reason in the dialog and confirm.
+    h.get_by_label("Build anyway…").click();
+    h.run_steps(4);
+    h.get_by_label("Reason").focus();
+    h.get_by_label("Reason").type_text("First look only");
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Build anyway").click();
+
+    // The decision is recorded and the blocked build starts again.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while h.state().runs.get(&project_root).is_none() || !h.state().facts.prep.as_deref().is_some_and(|s| s.forced) {
+        h.run_steps(2);
+        assert!(Instant::now() < deadline, "Build anyway must record the decision, read the forced sheet and restart the build");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.get_by_label("Study forced");
+    shot(&mut h, "05-forced-card");
+    h.render().expect("render the forced project card");
+    assert!(h.state().state.modal.is_none(), "the dialog closes once the decision is saved");
 }
