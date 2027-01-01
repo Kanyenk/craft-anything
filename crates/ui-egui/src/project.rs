@@ -1308,12 +1308,31 @@ pub struct Facts {
     pub assets: (usize, f64),
     /// The builder's open questions, most important first.
     pub open_questions: Vec<String>,
+    /// The preparation sheet of a project with a target, read on this worker (never while
+    /// drawing: it reads the project's claims and evidence files).
+    pub prep: Option<Box<craft_anything_engine::readiness::ReadinessSheet>>,
+    /// Evidence records the project store holds now, newest first: id and short summary, for
+    /// citing a new rule or resolving a question on the project page.
+    pub evidence: Vec<EvidenceChoice>,
+}
+
+/// One evidence record the person can cite on the project page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceChoice {
+    pub id: String,
+    pub summary: String,
 }
 
 impl Facts {
     pub fn read(ws: &Workspace, godot: Option<&Path>, cargo: &CargoEnv) -> Facts {
         let dir = ws.app_dir();
         let a = ws.assets();
+        let has_sheet = ws.root.join(craft_anything_engine::workspace::MANIFEST).is_file()
+            && !matches!(ws.manifest.target, craft_anything_engine::workspace::TargetRef::None);
+        // The spec files must match the sheet the card shows, so the buttons open current files.
+        if has_sheet {
+            let _ = craft_anything_engine::spec::sync_workspace_of(ws);
+        }
         Facts {
             root: ws.root.clone(),
             site: rebuild::site_dir(&dir).is_some(),
@@ -1324,8 +1343,33 @@ impl Facts {
             // A failed generation that may have been charged has a cost but no file.
             assets: (a.iter().filter(|x| !x.file.is_empty()).count(), a.iter().fold(0.0, |s, x| s + x.cost_usd)),
             open_questions: craft_anything_ai::rebuild::self_check::open_questions(ws).into_iter().map(|u| u.question).collect(),
+            prep: has_sheet.then(|| craft_anything_engine::readiness::evaluate_workspace(ws).ok().map(Box::new)).flatten(),
+            evidence: if has_sheet { evidence_choices(ws) } else { Vec::new() },
         }
     }
+}
+
+/// The project store's evidence records, newest first (at most 12), with a short summary.
+fn evidence_choices(ws: &Workspace) -> Vec<EvidenceChoice> {
+    let Ok(project) = craft_anything_engine::project::Project::open(&ws.investigation_dir()) else { return Vec::new() };
+    let mut files = project.evidence_files();
+    files.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.id.cmp(&b.id)));
+    files
+        .into_iter()
+        .take(12)
+        .filter_map(|f| {
+            let ev = project.load_evidence(&f.id).ok()?;
+            let summary = ev.summary.trim().replace('\n', " ");
+            let short = if summary.is_empty() {
+                ev.operation.clone()
+            } else if summary.chars().count() > 80 {
+                format!("{}…", summary.chars().take(79).collect::<String>())
+            } else {
+                summary
+            };
+            Some(EvidenceChoice { id: f.id, summary: short })
+        })
+        .collect()
 }
 
 /// Reading [`Facts`]: whether it's wanted again, the read under way, and when the last began.
@@ -1816,6 +1860,7 @@ fn side(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
     }
     ui.add_space(theme::space::LG);
     open_questions(app, ui);
+    crate::preparation_ui::sheet_card(app, ui, ws);
     if craft_anything_engines::game::Builder::from_stack(&m.stack).is_some() {
         widgets::card(&t).inner_margin(theme::pad::ROW).show(ui, |ui| {
             ui.set_width(ui.available_width());

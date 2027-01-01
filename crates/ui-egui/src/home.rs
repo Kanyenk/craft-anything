@@ -244,6 +244,9 @@ pub fn modals(app: &mut CraftApp, ctx: &egui::Context) {
                         Modal::ExistingFiles => crate::folders::existing_modal(app, ui, &mut close),
                         Modal::NeedBuilder { start } => crate::builders::need_builder_modal(app, ui, *start, &mut close),
                         Modal::Rename(root) => crate::manage::rename_modal(app, ui, root, &mut close),
+                        Modal::ForceBuild(root) => crate::preparation_ui::force_modal(app, ui, root, &mut close),
+                        Modal::RecordRule(root) => crate::preparation_ui::record_rule_modal(app, ui, root, &mut close),
+                        Modal::ResolveUnknown(root, id) => crate::preparation_ui::resolve_unknown_modal(app, ui, root, id, &mut close),
                         Modal::Delete(root) => crate::manage::delete_modal(app, ui, root, &mut close),
                         Modal::Pin => crate::pins::pin_modal(app, ui, &mut close),
                         Modal::PinRename(root, id) => crate::pins::rename_modal(app, ui, root, *id, &mut close),
@@ -273,7 +276,7 @@ pub fn modals(app: &mut CraftApp, ctx: &egui::Context) {
 fn modal_width(modal: &Modal) -> f32 {
     match modal {
         Modal::ExistingFiles | Modal::Pin | Modal::Requests => 560.0,
-        Modal::Engine(_) | Modal::Assets | Modal::Ghidra | Modal::NeedBuilder { .. } => 520.0,
+        Modal::Engine(_) | Modal::Assets | Modal::Ghidra | Modal::NeedBuilder { .. } | Modal::RecordRule(_) | Modal::ResolveUnknown(..) => 520.0,
         _ => 440.0,
     }
 }

@@ -80,7 +80,9 @@ pub fn specs() -> Vec<ToolSpec> {
             "Decompile",
             "Structured pseudo-C from the built-in clean-room lifter: register-level variables, if/else and loops from the control-flow graph, resolved call names, inline string literals. Honest about its limits.",
             "Read a function as C-like code.",
-            Native,
+            // Core: the chat offers decompiling from the start, so a proof card can always export
+            // its pseudo-C (pseudo_c_export::can_write reads `pseudo_code`).
+            Toolset::Core,
             e | Effects::CARRIES_TARGET_CONTENT,
             t,
             schema_of::<ProcParams>,

@@ -349,6 +349,61 @@ fn save(session: &mut Session, mut inv: Investigation, guard: &UpdateLock) -> Re
     Ok(inv)
 }
 
+/// Take the investigation update lock of a project folder that is not open in a session (the
+/// app's project page), with the same file and wait as the investigation tools.
+fn lock_project_update(project_root: &std::path::Path) -> Result<(PathBuf, std::fs::File), ToolError> {
+    let d = project_root.join("investigation");
+    std::fs::create_dir_all(&d).map_err(|e| ToolError::io(d.display(), e))?;
+    let lock_path = d.join("update.lock");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| ToolError::io(lock_path.display(), error))?;
+    let started = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok((d, file)),
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < Duration::from_secs(10) => std::thread::park_timeout(Duration::from_millis(5)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(ToolError::new(ErrorCode::TimedOut, "Another process is updating this investigation.")
+                    .with_remediation("Wait for the other update, reload the investigation and retry with its current revision."));
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(ToolError::io(lock_path.display(), error)),
+        }
+    }
+}
+
+/// Read, change and save a project folder's investigation under its update lock (the app's
+/// project page): bump its revision, then write `state.json` and its Markdown views.
+pub fn update_project<R>(
+    project_root: &std::path::Path,
+    change: impl FnOnce(&mut Investigation) -> Result<R, ToolError>,
+) -> Result<(Investigation, R), ToolError> {
+    let (d, _lock) = lock_project_update(project_root)?;
+    let path = d.join("state.json");
+    let mut inv = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+            ToolError::new(ErrorCode::GarbledOutput, "The investigation state could not be read; it was not changed.")
+                .with_remediation("Restore a valid investigation/state.json backup before editing this investigation.")
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Investigation::default(),
+        Err(error) => return Err(ToolError::io(path.display(), error)),
+    };
+    let out = change(&mut inv)?;
+    inv.revision = inv.revision.saturating_add(1);
+    let (_, date, time) = journal::now_utc();
+    inv.updated = Some(format!("{date}T{time}Z"));
+    let text = serde_json::to_vec_pretty(&inv).map_err(|e| ToolError::internal(e.to_string()))?;
+    write_atomic(&path, &text)?;
+    for (name, body) in render(&inv) {
+        write_atomic(&d.join(name), body.as_bytes())?;
+    }
+    Ok((inv, out))
+}
+
 /// The Markdown files, rendered from the structured state.
 pub fn render(inv: &Investigation) -> Vec<(&'static str, String)> {
     let mut brief = String::from("# Brief\n\n");
@@ -643,6 +698,7 @@ fn core_finding_record(ctx: &mut Ctx<'_>, p: Value) -> Result<ToolOutput, ToolEr
     };
     inv.findings.push(Finding { id: id.clone(), statement: p.statement, evidence_ids: p.evidence_ids, confidence });
     let inv = save(ctx.session, inv, &guard)?;
+    crate::spec::refresh_session(ctx.session);
     Ok(ToolOutput::Value(json!({"finding_id": id, "revision": inv.revision})))
 }
 
@@ -687,6 +743,7 @@ fn core_finding_edit(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Too
         };
     }
     let investigation = save(ctx.session, investigation, &guard)?;
+    crate::spec::refresh_session(ctx.session);
     Ok(ToolOutput::Value(json!({"finding_id": params.finding_id, "revision": investigation.revision})))
 }
 

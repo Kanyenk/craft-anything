@@ -7,8 +7,9 @@ use std::fmt::Write as _;
 
 fn evidence_md(out: &mut String, e: &Evidence) {
     let _ = writeln!(out, "> **{}** · {} · `{}`", e.confidence.plain_label(), e.operation, e.id);
-    if !e.summary.is_empty() {
-        let _ = writeln!(out, ">\n> {}", e.summary.replace('\n', "\n> "));
+    let summary = crate::evidence_ui::display_summary(e);
+    if !summary.is_empty() {
+        let _ = writeln!(out, ">\n> {}", summary.replace('\n', "\n> "));
     }
     if !e.locations.is_empty() {
         let locs: Vec<String> = e.locations.iter().take(20).map(|l| format!("`{}`", l.value)).collect();

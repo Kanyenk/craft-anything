@@ -261,6 +261,12 @@ fn assemble(kind: &dyn TargetKind, cx: &BriefCx, stage: Option<BuildStage>, extr
     if let Some(e) = extra.filter(|e| e.trim() != m.request.trim()) {
         s.push_str(&format!("\n\nThe person also said: \"{e}\""));
     }
+    // The study spec, when the project has findings: kept to at most a tenth of the brief so it
+    // adds context without crowding out the request and evidence.
+    let cap = s.len() / 10;
+    if let Some(note) = super::preparation::brief_note(ws, cap) {
+        s.push_str(&note);
+    }
     s
 }
 

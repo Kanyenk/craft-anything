@@ -7,6 +7,7 @@
 
 pub mod ai_requests;
 pub mod automation;
+pub mod barrier_stats;
 pub mod clean_room;
 
 /// Tools an agent app may be told to approve on its own side (Codex's `approval_mode`), because
@@ -28,10 +29,14 @@ pub mod pins;
 pub mod plugins;
 pub mod project;
 pub mod questions;
+pub mod rea_bridge;
+pub mod readiness;
 pub mod registry;
 pub mod self_test;
 pub mod session;
 pub mod settings;
+pub mod spec;
+pub mod spec_checks;
 pub mod target;
 #[doc(hidden)]
 pub mod testing;
@@ -286,7 +291,8 @@ impl Engine {
     }
 
     pub fn availability(&self, spec: &ToolSpec, session: &Session) -> Availability {
-        if let Some(no) = clean_room::availability(spec.id, self.registry.is_plugins(spec.id), session.clean_room()) {
+        if let Some(no) = clean_room::availability(spec.id, self.registry.is_plugins(spec.id), spec.toolset == crate::tool::Toolset::Rea, session.clean_room())
+        {
             return no;
         }
         match spec.requires {
@@ -405,7 +411,7 @@ impl Engine {
             session.ext.insert(keys);
         }
         if session.clean_room() && !clean_room::allows(spec.id) {
-            return Err(clean_room::refusal(spec.id, self.registry.is_plugins(spec.id)));
+            return Err(clean_room::refusal(spec.id, self.registry.is_plugins(spec.id), spec.toolset == crate::tool::Toolset::Rea));
         }
         let avail = self.availability(&spec, &session);
         if !avail.available {
