@@ -268,3 +268,5 @@ Built by: {choice}
 Questions about this need an AI set up.
 Choose a builder
 Choosing a builder stopped before a builder was chosen.
+Record a web replay scenario
+Replay a web scenario on the rebuild
