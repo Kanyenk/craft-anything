@@ -31,6 +31,8 @@ pub mod native_workflows;
 pub mod rea_tools;
 pub mod report_tools;
 pub mod session_tools;
+pub mod spec_tools;
+pub mod spec_verify_tools;
 // Shared input helpers for the built-in format tools.
 pub mod static_input;
 // Android apps (APK, DEX, resources, Flutter, JEB).
@@ -145,6 +147,8 @@ pub fn all() -> Vec<crate::ToolSpec> {
     v.extend(application_tools::specs());
     v.extend(investigation_tools::specs());
     v.extend(report_tools::specs());
+    v.extend(spec_tools::specs());
+    v.extend(spec_verify_tools::specs());
     v.extend(rea_tools::specs());
     v.extend(native_listing::specs());
     v.extend(native_function::specs());

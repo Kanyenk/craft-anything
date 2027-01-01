@@ -3550,6 +3550,8 @@ fn stand_in_app(projects: std::path::PathBuf, runs: &craft_anything_ai::rebuild:
     // it, so the AIs the session has must be there too (#2556).
     app.hub.save_config(&cfg).unwrap();
     demo::fill_projects(&mut app);
+    // A stand-in build starts on a fresh draft: the demo website address is not the test's target.
+    app.state.make = Default::default();
     app.settings.projects_dir = Some(projects);
     app.settings.build.parallel = 1;
     app.runs = craft_anything_ai::rebuild::RunSet::new(1).with_starter(runs.starter());
@@ -4887,6 +4889,48 @@ fn make_says_who_builds_and_a_picked_builder_stays_with_the_project() {
     h.run_steps(2);
 }
 
+/// Starting a build on a fresh target is refused by the preparation barrier; the project page
+/// says why, and forcing it with a reason starts the build.
+#[test]
+fn a_fresh_target_start_is_blocked_until_the_person_forces_it() {
+    use craft_anything_ai::rebuild::StandIns;
+    use craft_anything_engine::readiness::ReadinessState;
+    let d = tempfile::tempdir().unwrap();
+    let runs = StandIns::new();
+    let (dir, r) = (d.path().to_path_buf(), runs.clone());
+    // A tall window keeps the preparation card and its button in view.
+    let mut h = harness_sized(egui::vec2(1280.0, 1400.0), move || stand_in_app(dir, &r));
+    h.run_steps(2);
+    {
+        let a = h.state_mut();
+        a.state.make.url = "https://example.com".into();
+        a.state.make.request = "Recreate this website".into();
+        a.start_make();
+    }
+    assert!(wait(&mut h, |a| a.creating.is_none() && a.workspace.is_some()), "the project is made");
+    let root = h.state().workspace.as_ref().unwrap().root.clone();
+    assert!(runs.started().is_empty(), "the barrier refuses the first start");
+    assert!(
+        wait(&mut h, |a| a.facts.root == root && a.facts.prep.as_ref().is_some_and(|s| s.state == ReadinessState::Blocked)),
+        "the project page shows the blocked preparation sheet"
+    );
+    h.run_steps(2);
+    h.get_by_label("Study not ready");
+    h.get_by_label("Build anyway…").click();
+    h.run_steps(3);
+    assert!(
+        matches!(h.state().state.modal, Some(craft_anything_ui_egui::state::Modal::ForceBuild(_))),
+        "the reason dialog opened: {:?}",
+        h.state().state.modal
+    );
+    h.get_by_label("Reason").focus();
+    h.get_by_label("Reason").type_text("First look only");
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Build anyway").click();
+    assert!(wait(&mut h, |_| !runs.started().is_empty()), "the forced build starts");
+    assert_eq!(runs.started(), vec![root], "the stand-in build runs on the new project");
+}
+
 #[test]
 fn a_turned_off_make_choice_says_who_builds_instead() {
     let mut h = harness(|| {
@@ -5596,6 +5640,9 @@ fn opening_the_workbench_from_a_project_opens_its_own_target() {
     h.run_steps(3);
     assert_eq!(h.state().state.screen, Screen::Project);
     settle(&mut h);
+    // The preparation card sits above the action rows: bring the row into view before clicking it.
+    h.get_by_label("Open in the workbench").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label("Open in the workbench").click();
     assert!(
         wait(&mut h, |a| a.state.screen == Screen::Workbench && a.view.active_target().is_some_and(|t| t.path == path)),

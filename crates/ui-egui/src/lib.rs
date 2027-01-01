@@ -34,6 +34,7 @@ pub mod model_pick;
 pub mod palette;
 pub mod paste;
 pub mod pins;
+pub mod preparation_ui;
 pub mod project;
 pub mod prompt_box;
 pub mod raw_view;
@@ -276,6 +277,12 @@ pub enum Done {
         tool: &'static str,
         params: Value,
         result: Result<Value, ToolError>,
+    },
+    /// A project-page action on the preparation sheet finished (a rule recorded, a question
+    /// resolved): the sheet is read again and the message is shown.
+    PrepChanged {
+        root: PathBuf,
+        result: Result<String, ToolError>,
     },
     /// Which asset providers have a key set up (provider id → stored).
     AssetKeys(std::collections::BTreeMap<String, bool>),
@@ -1520,6 +1527,31 @@ impl CraftApp {
                 self.pin_done(tool, r)
             }
             ("project_rename" | "project_duplicate" | "project_delete", r) => self.managed(tool, r),
+            (craft_anything_engine::tools::spec_tools::READINESS_UNFORCE_TOOL, Ok(_)) => {
+                if let Some(ws) =
+                    self.workspace.as_mut().filter(|w| params.get("project").and_then(Value::as_str).is_some_and(|p| w.root == std::path::Path::new(p)))
+                {
+                    let _ = ws.reload();
+                }
+                self.refresh_side_panel();
+                self.toast(tr("Forced decision removed. The study is checked again."), false);
+            }
+            ("core_readiness_force", Ok(v)) => {
+                let root = params.get("project").and_then(Value::as_str).map(PathBuf::from);
+                let still_open = self.workspace.as_ref().is_some_and(|ws| Some(&ws.root) == root.as_ref());
+                if still_open {
+                    if let Some(ws) = self.workspace.as_mut() {
+                        let _ = ws.reload();
+                    }
+                    self.refresh_side_panel();
+                    if v.get("forced").and_then(Value::as_bool) == Some(true) {
+                        self.toast(tr("Build forced. Starting it again."), false);
+                        self.follow_up(None);
+                    }
+                } else {
+                    self.refresh_projects();
+                }
+            }
             // The tool changed the session's plugin list; take it, so saving settings keeps it.
             ("plugins_add" | "plugins_remove", Ok(_)) => {
                 if let Some(s) = self.engine.try_session() {
@@ -2404,6 +2436,7 @@ impl CraftApp {
                 }
             }
             Done::Acted { tool, params, result } => self.acted(job, tool, &params, result),
+            Done::PrepChanged { root, result } => self.prep_changed(&root, result),
             Done::Opened { path, result, detach_workspace } => match result {
                 Ok(v) => {
                     // Another target: a new conversation, so answers about two things don't mix. The

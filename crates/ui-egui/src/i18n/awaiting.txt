@@ -268,3 +268,98 @@ Built by: {choice}
 Questions about this need an AI set up.
 Choose a builder
 Choosing a builder stopped before a builder was chosen.
+Show the REA bridge
+Set up the REA bridge
+Write the spec
+Show the preparation sheet
+Force a blocked build
+Study preparation
+Study not ready
+Study forced
+Study ready with assumptions
+Study ready
+{proved} proved rule(s), {assumptions} assumption(s), {open} open question(s)
+The build can start. Treat assumptions as unproved.
+Forced: {reason}
+Build anyway…
+Build anyway
+The study is not ready. The build starts anyway and the decision is saved in the project with your reason.
+Why build now?
+Reason
+Build forced. Starting it again.
+Forced decision removed. The study is checked again.
+Forced decision expired
+Forced by {by} at {at}: {reason}
+The study changed since then, so the decision no longer opens the build gate.
+Forced by {by} at {at}
+Remove the forced decision
+Remove a forced decision
+Hide details
+Show details
+Open spec.md
+Open claims.json
+The file could not be opened.
+{n} change(s) in the spec since the last build
+To unblock the build
+Missing or changed evidence: {ids}
+See the missing proof
+Record a rule…
+Resolve…
+Record a rule
+Record the rule
+A rule counts as proved when it is observed or worked out from available evidence.
+What must the builder follow?
+Rule
+Confidence
+Save the rule
+Rule recorded: {id}
+No evidence records yet. Run a study first, or import evidence.
+Resolve question
+Resolve the question
+Say how the question was settled and cite the evidence that answers it.
+How was it settled?
+Resolution
+Mark as resolved
+Question resolved.
+Rules
+No rule is recorded yet.
+proved
+assumption
+observed
+derived
+inferred
+{id}: {status}, {confidence}
+Proof {id}: not available in the project store
+Proof {id}: {origin}, {operation}, {confidence}
+Limit: {limit}
+No build check linked yet
+passed
+Check {number} ({id}, round {round}): {result}
+Hypotheses
+{id}: {claim} ({status})
+Questions
+Since the last build
+ (forced)
+The last build started at {at}{forced}.
+No change since the last build.
+Barrier effect
+Sheets: {ready} ready, {assumptions} ready with assumptions, {blocked} blocked, {forced} forced
+Starts refused: {n}
+Forced builds: {started} started, {succeeded} succeeded, {failed} failed
+Ready builds: {started} started, {succeeded} succeeded, {failed} failed
+Unblocked: {n} time(s), {avg} s on average
+Decision history
+removed
+forced
+{by} {action} at {at}: {reason}
+{by} {action} at {at}
+Link a rule to a build check
+Match functions against the original
+Verification: {status}
+verified
+gap
+untested
+Verified by a spec check
+Gap reported by a spec check
+Spec check {id} ({kind}): {result}
+Spec check {id} ({kind}): {result}, score {score}%

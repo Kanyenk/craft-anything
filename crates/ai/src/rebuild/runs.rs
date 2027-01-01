@@ -103,6 +103,9 @@ impl RunSet {
         // Queueing saves its waiting status too. Keep the last run's final session and builder
         // choices, rather than writing them back from the caller's older project snapshot.
         ws.reload()?;
+        // Refuse a blocked preparation sheet now, before the request is queued: a queued run
+        // checks the sheet again when its turn comes.
+        super::preparation::require_ready(&ws)?;
         let saved = queued_request::restore(&ws, &mut opts)?;
         // Resolved once. A later reachability change cannot make the check and startup disagree.
         // No builder at all still reaches the starter when a place is free: that is where a real
