@@ -654,7 +654,7 @@ Reset	Réinitialiser
 Language	Langue
 System	Système
 Clean room / Deep	Salle blanche / Approfondi
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	La salle blanche ne lit jamais le code, les fichiers ni le source de page de l'original : elle travaille à partir de ce que vous voyez. Approfondi les lit avec tous les outils, et avec Ghidra quand il est installé. Chaque découverte indique lequel a été utilisé.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	Le mode Salle blanche ne lit jamais le code, les fichiers ou le source des pages de l'original : il travaille à partir de ce que vous pouvez voir. Le mode Approfondi les lit avec tous les outils, ainsi qu'avec Zword ou Ghidra lorsqu'ils sont installés (Zword est utilisé en priorité). Chaque constat enregistre quel mode a été utilisé.
 Adds its decompiler to Deep mode. Craft Anything can download and set it up for you.	Ajoute son décompilateur au mode Approfondi. Craft Anything peut le télécharger et l'installer pour vous.
 More memory makes Ghidra's first look at a big program faster; leave some for the rest of the computer. Used from the next time Ghidra starts.	Plus de mémoire accélère le premier examen d'un gros programme par Ghidra ; laissez-en pour le reste de l'ordinateur. Pris en compte au prochain démarrage de Ghidra.
 Ghidra folder	Dossier de Ghidra
@@ -1391,6 +1391,12 @@ Write a readable report	Écrire un rapport lisible
 Write comment	Écrire un commentaire
 Write inline comment	Écrire un commentaire en ligne
 Write pseudo-C to a folder	Écrire du pseudo-C dans un dossier
+Write the pseudo-C to a folder…	Écrire le pseudo-C dans un dossier…
+Choose a folder for the pseudo-C	Choisir un dossier pour le pseudo-C
+The pseudo-C could not be written: {why}	Le pseudo-C n'a pas pu être écrit : {why}
+Write all the pseudo-C to a folder…	Écrire tous les pseudo-C dans un dossier…
+Wrote {n} pseudo-C files to {dir}	{n} fichiers de pseudo-C écrits dans {dir}
+{wrote} pseudo-C files written; {failed} failed: {why}	{wrote} fichiers de pseudo-C écrits ; {failed} en échec : {why}
 Write the brief	Rédiger le brief
 Write the handoff	Rédiger la passation
 Wrote {what} to {}	{what} écrit dans {}
@@ -1539,3 +1545,5 @@ Stop Ghidra's analysis	Arrêter l'analyse de Ghidra
 
 # Saved-builder notice: English until native-speaker review.
 The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.	The AI chosen for this project ({saved}) is turned off or no longer set up. {used} builds instead.
+The preferred decompiler for Deep mode: fast, with no Java needed. Craft Anything can download and set it up for you.	Le décompilateur privilégié pour le mode Approfondi : rapide, sans Java. Craft Anything peut le télécharger et le configurer pour vous.
+Ghidra is ready. Deep mode uses Zword first, with Ghidra as the fallback.	Ghidra est prêt. Le mode Approfondi utilise Zword en priorité, avec Ghidra en secours.

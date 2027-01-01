@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Claude Code klasörü (CLAUDE_CONFIG_DIR)
 Clean room	Temiz oda
 Clean room / Deep	Temiz oda / Derin
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	Temiz oda orijinalin kodunu, dosyalarını veya sayfa kaynağını asla okumaz. Derin mod bunları Craft Anything'in sahip olduğu her araçla okur.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	Temiz oda orijinalin kodunu, dosyalarını veya sayfa kaynağını asla okumaz: görebildiklerinizden çalışır. Derin mod bunları her araçla, Ghidra kuruluysa onunla da okur. Her bulgu hangisinin kullanıldığını kaydeder.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	Temiz oda orijinalin kodunu, dosyalarını veya sayfa kaynağını asla okumaz: görebildiklerinizden çalışır. Derin mod bunları her araçla, Ghidra kuruluysa onunla da okur. Her bulgu hangisinin kullanıldığını kaydeder.
 Clean room on	Temiz oda açık
 Clean room or Deep	Temiz oda veya Derin
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	Temiz oda: orijinalin içinden hiçbir şey okunmaz. Görebildiklerinizden çalışırız: resimler, sayfanın ziyaretçinin gördüğü hâli ve çalışırken izlenmesi.

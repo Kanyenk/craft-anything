@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Thư mục Claude Code (CLAUDE_CONFIG_DIR
 Clean room	Phòng sạch
 Clean room / Deep	Phòng sạch / Chuyên sâu
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	Phòng sạch không bao giờ đọc mã, tệp hay mã nguồn trang của bản gốc. Chế độ Chuyên sâu đọc chúng bằng mọi công cụ mà Craft Anything có.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	Phòng sạch không bao giờ đọc mã, tệp hay mã nguồn trang của bản gốc: chỉ làm việc từ những gì bạn nhìn thấy. Chuyên sâu đọc chúng bằng mọi công cụ, và cả Ghidra nếu đã cài. Mỗi phát hiện đều ghi lại cách nào đã được dùng.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	Phòng sạch không bao giờ đọc mã, tệp hay mã nguồn trang của bản gốc: chỉ làm việc từ những gì bạn nhìn thấy. Chuyên sâu đọc chúng bằng mọi công cụ, và cả Ghidra nếu đã cài. Mỗi phát hiện đều ghi lại cách nào đã được dùng.
 Clean room on	Phòng sạch đang bật
 Clean room or Deep	Phòng sạch hoặc Chuyên sâu
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	Phòng sạch: không đọc bất cứ thứ gì bên trong bản gốc. Chúng tôi làm việc từ những gì bạn nhìn thấy: hình ảnh, trang như người truy cập thấy, và quan sát nó chạy.

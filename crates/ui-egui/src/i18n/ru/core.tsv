@@ -238,7 +238,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Папка Claude Code (CLAUDE_CONFIG_DIR
 Clean room	Чистая комната
 Clean room / Deep	Чистая комната / Глубокий
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	Режим «Чистая комната» никогда не читает код, файлы или исходник страницы оригинала. Режим «Глубокий» читает их всеми инструментами Craft Anything.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	Режим «Чистая комната» никогда не читает код, файлы или исходник страницы оригинала: он работает с тем, что вы можете увидеть. «Глубокий» читает их всеми инструментами, а также Ghidra, если он установлен. Каждая находка записывает, что использовалось.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	Режим «Чистая комната» никогда не читает код, файлы или исходник страницы оригинала: он работает с тем, что вы можете увидеть. «Глубокий» читает их всеми инструментами, а также Ghidra, если он установлен. Каждая находка записывает, что использовалось.
 Clean room on	Включена чистая комната
 Clean room or Deep	Чистая комната или Глубокий
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	Чистая комната: ничего внутри оригинала не читается. Мы работаем с тем, что вы можете увидеть: изображениями, страницей глазами посетителя и наблюдением за её работой.

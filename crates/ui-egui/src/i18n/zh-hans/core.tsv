@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Claude Code 文件夹 (CLAUDE_CONFIG_DIR)
 Clean room	净室
 Clean room / Deep	净室 / 深度
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	净室模式从不读取原作的代码、文件或页面源代码。深度模式会使用 Craft Anything 的全部工具读取它们。
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	净室模式不会读取原作的代码、文件或网页源码，只依据可见内容工作。深度模式会使用全部工具读取这些内容，安装 Ghidra 后也会使用它。每项发现都会记录所用模式。
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	净室模式不会读取原作的代码、文件或网页源码，只依据可见内容工作。深度模式会使用全部工具读取这些内容，安装 Ghidra 后也会使用它。每项发现都会记录所用模式。
 Clean room on	净室模式已开启
 Clean room or Deep	净室或深度模式
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	净室：不读取原作内部内容。我们依据你能看到的内容工作：图片、访客看到的网页，以及运行时的表现。

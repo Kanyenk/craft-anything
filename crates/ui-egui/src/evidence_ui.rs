@@ -7,8 +7,10 @@ use craft_anything_engine::evidence::{CoverageStatus, Evidence};
 use egui::{Margin, RichText, Ui};
 use serde_json::Value;
 
-/// A proof card: summary + confidence up top, the details behind an expander.
-pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) {
+/// A proof card: summary + confidence up top, the details behind an expander. Returns true when
+/// the person clicked the button that writes a partial pseudo-C result to a folder.
+pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) -> bool {
+    let mut export = false;
     let t = Tokens::get(ui.ctx());
     let col = confidence_color(Some(e.confidence));
     let frame = egui::Frame::new().fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.r_lg()).inner_margin(Margin::same(if dense {
@@ -36,6 +38,9 @@ pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) {
         if !e.summary.is_empty() {
             ui.label(RichText::new(&e.summary).size(if dense { theme::SMALL } else { theme::BODY }));
         }
+        if crate::pseudo_c_export::button(ui, e) {
+            export = true;
+        }
         let id = ui.scope_id().with(("proof", &e.id));
         egui::CollapsingHeader::new(RichText::new(tr("Show me the proof")).color(t.accent_ink).font(theme::medium(theme::SMALL)))
             .id_salt(id)
@@ -45,6 +50,7 @@ pub fn proof_card(ui: &mut Ui, e: &Evidence, dense: bool, open: bool) {
                 details(ui, e, &t);
             });
     });
+    export
 }
 
 fn details(ui: &mut Ui, e: &Evidence, t: &Tokens) {

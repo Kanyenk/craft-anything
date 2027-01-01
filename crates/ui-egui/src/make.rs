@@ -574,7 +574,10 @@ fn look_inside(app: &mut CraftApp, ui: &mut Ui) {
     if !matches!(app.state.make.target, TargetRef::Local { .. }) {
         return;
     }
-    if app.settings.deep_mode && !app.ghidra_missing() {
+    // Zword is preferred and needs no memory setting: Ghidra's memory hint is only for a Ghidra
+    // that Deep mode will actually use.
+    let zword = app.ghidra.zword.get_or_insert_with(|| app.settings.zword_launcher()).is_some();
+    if app.settings.deep_mode && !zword && app.ghidra_ready() {
         ui.add_space(theme::space::SM);
         ui.horizontal_wrapped(|ui| {
             icons::show(ui, "cpu", theme::icon::MD, t.icon);

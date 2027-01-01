@@ -137,7 +137,7 @@ macro_rules! tool_paths {
 }
 
 // Ghidra is not here: its folder is `GhidraSettings::install_dir`.
-tool_paths!(adb, jadx, apktool, chromium, frida, gdb, lldb, mitmdump, binwalk, unblob, ilspy, java, tshark, objdump, rizin, rtl433, vineflower);
+tool_paths!(zword, adb, jadx, apktool, chromium, frida, gdb, lldb, mitmdump, binwalk, unblob, ilspy, java, tshark, objdump, rizin, rtl433, vineflower);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -162,8 +162,9 @@ pub struct Settings {
     pub version: u32,
     pub mode: Mode,
     /// Deep mode: tools may look inside the original (its code, files and page source), with our
-    /// own engines and with Ghidra when it's installed. Off is Clean room: nothing inside the
-    /// original is read, only what can be seen from outside ([`crate::clean_room`]).
+    /// own engines and with Zword or Ghidra when they're installed (Zword is preferred). Off is
+    /// Clean room: nothing inside the original is read, only what can be seen from outside
+    /// ([`crate::clean_room`]).
     pub deep_mode: bool,
     /// `system` (follow the system's light or dark appearance, the default), `studio` (dark) or
     /// `studio-light`.
@@ -202,6 +203,8 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// Where new projects are created; `None` = `Documents/Craft Anything`.
     pub projects_dir: Option<PathBuf>,
+    /// Folder last used to write pseudo-C files; the next export dialog opens there.
+    pub pseudo_c_dir: Option<PathBuf>,
     /// More places projects are listed from: folders of projects, or projects started in a folder
     /// the person picked (added when they start one there).
     pub project_folders: Vec<PathBuf>,
@@ -500,6 +503,7 @@ impl Default for Settings {
             check_for_updates: true,
             recent: Vec::new(),
             projects_dir: None,
+            pseudo_c_dir: None,
             project_folders: Vec::new(),
             existing_files: None,
             assets: AssetSettings::default(),
@@ -948,6 +952,12 @@ impl Settings {
 
     pub fn engine_store_dir(&self) -> PathBuf {
         self.engines.store_dir.clone().unwrap_or_else(|| config_dir().join("engines"))
+    }
+
+    /// Zword's executable, when Deep mode can use Zword (`None`: not installed). Zword is the
+    /// preferred Deep engine: no Java, no long analysis.
+    pub fn zword_launcher(&self) -> Option<PathBuf> {
+        self.engine_path(craft_anything_engines::zword::ID)
     }
 
     /// Ghidra's headless launcher, when Deep mode can really use Ghidra (`None`: not installed).

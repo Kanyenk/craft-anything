@@ -251,7 +251,7 @@ Claude Code folder (CLAUDE_CONFIG_DIR)	Claude Code'i kaust (CLAUDE_CONFIG_DIR)
 Clean room	Puhas ruum
 Clean room / Deep	Puhas ruum / Sügav
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	Puhas ruum ei loe kunagi originaali koodi, faile ega lehe lähteteksti. Sügav režiim loeb neid kõigi Craft Anything'i tööriistadega.
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	Puhas ruum ei loe kunagi originaali koodi, faile ega lehe lähteteksti: see töötab selle põhjal, mida sa näed. Sügav loeb neid kõigi tööriistadega ja Ghidraga, kui see on paigaldatud. Iga leid registreerib, mida kasutati.
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	Puhas ruum ei loe kunagi originaali koodi, faile ega lehe lähteteksti: see töötab selle põhjal, mida sa näed. Sügav loeb neid kõigi tööriistadega ja Ghidraga, kui see on paigaldatud. Iga leid registreerib, mida kasutati.
 Clean room on	Puhas ruum sees
 Clean room or Deep	Puhas ruum või sügav
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	Puhas ruum: originaali sees ei loeta midagi. Töötame selle põhjal, mida sa näed: pildid, leht nii, nagu külastaja seda näeb, ja selle töötamise jälgimine.

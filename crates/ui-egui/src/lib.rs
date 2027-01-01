@@ -36,6 +36,7 @@ pub mod paste;
 pub mod pins;
 pub mod project;
 pub mod prompt_box;
+mod pseudo_c_export;
 pub mod raw_view;
 pub mod report;
 mod requests_ui;
@@ -271,6 +272,7 @@ pub enum Done {
     },
     /// Ghidra and its Java were downloaded and set up for Deep mode; the launcher the setup ended on.
     GhidraGot(PathBuf),
+    ZwordGot(PathBuf),
     /// A tool started by a button finished (see `CraftApp::act`).
     Acted {
         tool: &'static str,
@@ -420,6 +422,8 @@ pub enum Pick {
     SavePicture,
     /// The program an agent app runs ([`CraftApp::picking_program_for`] says which).
     AgentProgram,
+    /// The folder where a partial Zword pseudo-C result is written.
+    ExportPseudoC,
 }
 
 /// One open target, as the UI shows it.
@@ -598,6 +602,8 @@ pub struct CraftApp {
     model_save_jobs: std::collections::BTreeMap<String, u64>,
     /// The agent app whose program the file dialog is choosing.
     pub picking_program_for: Option<String>,
+    /// The pseudo-C result or results waiting for their folder from [`Pick::ExportPseudoC`].
+    pending_pseudo_c_export: Option<pseudo_c_export::Pending>,
     /// Claude Code folders being typed in Settings → AI, by AI, until they're saved.
     pub folder_inputs: std::collections::BTreeMap<String, String>,
     /// The backend the person chose to build with (Settings → AI), if any.
@@ -854,6 +860,7 @@ impl CraftApp {
             model_tuning: Default::default(),
             model_save_jobs: Default::default(),
             picking_program_for: None,
+            pending_pseudo_c_export: None,
             folder_inputs: Default::default(),
             builder: None,
             extractor: None,
@@ -1104,6 +1111,7 @@ impl CraftApp {
         // A confirmation takes the place of the one before it: two in a row (a switch flipped
         // and flipped back) would only pile up over the screen.
         if !error {
+            self.state.toast_folder = None;
             while let Some(i) = self.state.toasts.iter().position(|(_, e)| !e) {
                 self.state.toasts.remove(i);
                 if i < self.toast_at.len() {
@@ -1156,9 +1164,10 @@ impl CraftApp {
         if self.settings_dirty
             && let Some(mut s) = self.engine.try_session()
         {
-            // A Ghidra setting changed (its folder, its Java): look for it again.
-            if s.settings.engines.ghidra != self.settings.engines.ghidra {
+            // An engine setting changed (Ghidra's folder or Java, Zword's path): look again.
+            if s.settings.engines != self.settings.engines {
                 self.ghidra.status = None;
+                self.ghidra.zword = None;
             }
             // The `ai` table belongs to the ai crate (it edits it in the session); keep its copy.
             self.settings.ai = s.settings.ai.clone();
@@ -1583,6 +1592,7 @@ impl CraftApp {
                 self.toast(format!("{}: {failed} {}", make::site_name(params), e.for_people()), true);
             }
             ("project_open_folder", Err(e)) => self.toast(format!("{} {}", tr("Couldn't open the folder."), e.message), true),
+            (craft_anything_engine::tools::pseudo_c_export::PSEUDOCODE_EXPORT_TOOL, r) => pseudo_c_export::written(self, params, r),
             (
                 "game_archives_list"
                 | "game_pak_list"
@@ -1672,6 +1682,8 @@ impl CraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         let suggested = game_files::suggested_name(self);
         #[cfg(not(target_arch = "wasm32"))]
+        let export_dir = self.settings.pseudo_c_dir.clone().filter(|p| p.is_dir());
+        #[cfg(not(target_arch = "wasm32"))]
         self.jobs.spawn("Choose a file", false, move |_| {
             let d = rfd::AsyncFileDialog::new();
             if matches!(pick, Pick::Pictures | Pick::Attach) {
@@ -1703,6 +1715,13 @@ impl CraftApp {
                 Pick::GameFolder => pollster::block_on(d.set_title(tr("Pick the game's folder")).pick_folder()),
                 Pick::SavePicture => pollster::block_on(d.set_title(tr("Save the picture")).add_filter("PNG", &["png"]).set_file_name(&suggested).save_file()),
                 Pick::AgentProgram => pollster::block_on(d.set_title(tr("Where is the program?")).pick_file()),
+                Pick::ExportPseudoC => {
+                    let d = match &export_dir {
+                        Some(dir) => d.set_directory(dir),
+                        None => d,
+                    };
+                    pollster::block_on(d.set_title(tr("Choose a folder for the pseudo-C")).pick_folder())
+                }
                 Pick::Pictures | Pick::Attach => None,
             };
             Ok(Done::Picked { pick, path: handle.map(|h| h.path().to_path_buf()) })
@@ -2593,6 +2612,9 @@ impl CraftApp {
                 }
             },
             Done::Picked { pick, path } => {
+                if path.is_none() && pick == Pick::ExportPseudoC {
+                    self.pending_pseudo_c_export = None;
+                }
                 if let Some(path) = path {
                     match pick {
                         Pick::OpenFile | Pick::OpenFolder => self.open_path_with(path, self.state.screen != Screen::Workbench),
@@ -2617,6 +2639,7 @@ impl CraftApp {
                         Pick::ExtraProjectsDir => self.add_project_folder(path),
                         Pick::GameFolder => game_files::folder_picked(self, path),
                         Pick::SavePicture => game_files::save_to(self, path),
+                        Pick::ExportPseudoC => pseudo_c_export::finish(self, &path),
                         Pick::AgentProgram => {
                             if let Some(name) = self.picking_program_for.take() {
                                 self.set_agent_program(&name, Some(path.display().to_string()));
@@ -2640,6 +2663,7 @@ impl CraftApp {
             }
             Done::EngineGot { builder, installer } => self.engine_got(builder, installer),
             Done::GhidraGot(launcher) => self.ghidra_got(launcher),
+            Done::ZwordGot(launcher) => self.zword_got(launcher),
             Done::AssetKeys(keys) => self.asset_keys = Some(keys),
             Done::Wrote { what, path } => {
                 if let Some(p) = path {
@@ -2902,21 +2926,30 @@ impl CraftApp {
     /// doesn't move when one comes or goes.
     fn toasts(&mut self, ctx: &egui::Context) {
         const CONFIRMATION: Duration = Duration::from_secs(4);
+        // A saved export's confirmation carries an "Open the folder" button, so it stays longer.
+        let confirmation_life = if self.state.toast_folder.is_some() { Duration::from_secs(10) } else { CONFIRMATION };
         // Times and messages stay in step even if something cleared the messages directly.
         self.toast_at.resize(self.state.toasts.len(), Instant::now());
         let mut i = 0;
         while i < self.state.toasts.len() {
-            let gone = !self.state.toasts[i].1 && self.toast_at.get(i).is_some_and(|t| t.elapsed() >= CONFIRMATION);
+            let gone = !self.state.toasts[i].1 && self.toast_at.get(i).is_some_and(|t| t.elapsed() >= confirmation_life);
             if gone {
                 self.state.toasts.remove(i);
                 self.toast_at.remove(i);
+                if self.state.toasts.iter().all(|(_, e)| *e) {
+                    self.state.toast_folder = None;
+                }
             } else {
                 i += 1;
             }
         }
-        if let Some(next) = self.state.toasts.iter().zip(&self.toast_at).filter(|((_, e), _)| !e).map(|(_, t)| CONFIRMATION.saturating_sub(t.elapsed())).min() {
+        if let Some(next) =
+            self.state.toasts.iter().zip(&self.toast_at).filter(|((_, e), _)| !e).map(|(_, t)| confirmation_life.saturating_sub(t.elapsed())).min()
+        {
             ctx.request_repaint_after(next);
         }
+        let folder_index = self.state.toast_folder.is_some().then(|| self.state.toasts.iter().rposition(|(_, e)| !e)).flatten();
+        let mut folder_slot: Option<egui::Rect> = None;
         // Settings already renders errors inside its bounded page. Keep them stored for its
         // dismissal controls (and for when Settings closes), without painting a second copy.
         let settings_errors = self.state.settings_open && self.settings.first_run_done;
@@ -2968,6 +3001,11 @@ impl CraftApp {
                                     ui.set_width(inner - 2.0 * (side + theme::space::SM));
                                     ui.add_space(nudge);
                                     ui.add(egui::Label::new(egui::RichText::new(text).size(theme::SMALL).line_height(Some(line)).color(t.text)).wrap());
+                                    if Some(i) == folder_index {
+                                        ui.add_space(theme::space::XS);
+                                        let (slot, _) = ui.allocate_exact_size(egui::vec2(170.0, side), egui::Sense::hover());
+                                        folder_slot = Some(slot);
+                                    }
                                     ui.add_space(nudge);
                                 });
                                 let (slot, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
@@ -2982,6 +3020,20 @@ impl CraftApp {
                     dismiss = Some(i);
                 }
             });
+        }
+        if let Some(slot) = folder_slot {
+            let mut open = false;
+            egui::Area::new(egui::Id::unique("toast-folder")).order(egui::Order::Tooltip).fixed_pos(slot.min).show(ctx, |ui| {
+                if widgets::secondary(ui, Some("folder"), "Open the folder").clicked() {
+                    open = true;
+                }
+            });
+            if open
+                && let Some(folder) = self.state.toast_folder.clone()
+                && let Err(e) = craft_anything_platform::open_path(&folder)
+            {
+                self.toast(format!("{}: {}", e.message, folder.display()), true);
+            }
         }
         if let Some(i) = dismiss {
             self.state.toasts.remove(i);

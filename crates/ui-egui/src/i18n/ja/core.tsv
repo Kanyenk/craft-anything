@@ -125,7 +125,7 @@ Classes	クラス
 Clean room	外から観察
 Clean room / Deep	外から観察 / 中まで解析
 Clean room never reads the original's code, files or page source. Deep mode reads them with every tool Craft Anything has.	外から観察モードでは元のコード、ファイル、ページのソースを一切読みません。中まで解析モードでは Craft Anything のすべてのツールでそれらを読みます。
-Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Ghidra when it's installed. Every finding records which was used.	外から観察モード(Clean room)では元のコード、ファイル、ページのソースを読みません。見えるものから作業します。中まで解析モード(Deep)ではすべてのツールで読み、Ghidra があればそれも使います。各検出結果には、どちらを使ったかを記録します。
+Clean room never reads the original's code, files or page source: it works from what you can see. Deep reads them with every tool, and with Zword or Ghidra when installed (Zword is used first). Every finding records which was used.	外から観察モード(Clean room)では元のコード、ファイル、ページのソースを読みません。見えるものから作業します。中まで解析モード(Deep)ではすべてのツールで読み、Ghidra があればそれも使います。各検出結果には、どちらを使ったかを記録します。
 Clean room on	外から観察モード オン
 Clean room or Deep	外から観察 / 中まで解析
 Clean room: nothing inside the original is read. We work from what you can see: pictures, the page as a visitor sees it, and watching it run.	外から観察: 元の中身は一切読みません。見えるものだけから作業します。画像、訪問者から見たページ、動作の観察です。

@@ -383,8 +383,9 @@ fn native_function_pseudocode(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOu
     select_document(ctx, &p.document)?;
     // Resolve the function entry in a scoped borrow so the deep hook can take `&mut ctx`. The
     // built-in analysis stops short on a huge program (a 200 MB game has far more functions than
-    // it maps), so in Deep mode an address it can't place (0x…, FUN_…, sub_…) goes to Ghidra,
-    // which analysed the whole program and finds the function containing it.
+    // it maps), so in Deep mode an address it can't place (0x…, FUN_…, sub_…) goes to the Deep
+    // engine (Zword when installed, else Ghidra), which analysed the whole program and finds the
+    // function containing it.
     // Ghidra may load the program somewhere else (a position-independent ELF goes to 0x100000),
     // so the deep hook is told whose address this is: ours, or one from a name Ghidra made.
     let (at, our_base, unknown) = {
@@ -400,8 +401,9 @@ fn native_function_pseudocode(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOu
             },
         }
     };
-    // Deep mode (Ghidra) is preferred through this same tool id when it is on and available;
-    // otherwise, and whenever anything about it fails, we use the built-in clean-room lifter.
+    // Deep mode (Zword, else Ghidra) is preferred through this same tool id when it is on and
+    // available; otherwise, and whenever anything about it fails, we use the built-in clean-room
+    // lifter.
     let why_not_deep = match super::deep::pseudo_code(ctx, at, our_base, params_json(&p)) {
         Ok(result) => return result,
         Err(why) => why,
@@ -433,7 +435,11 @@ fn native_function_pseudocode(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOu
             let lines = format!("Pseudo-C for {name} ({} lines{}).", ps.text.lines().count(), if ps.structured { "" } else { ", partly unstructured" });
             match &why_not_deep {
                 // Said where every reader looks, the CLI's text output included (#2209).
-                Some(w) => format!("{lines} Deep mode was on but Ghidra wasn't used ({}), so this is the built-in decompiler's answer.", w.reason.short()),
+                Some(w) => format!(
+                    "{lines} Deep mode was on but {} wasn't used ({}), so this is the built-in decompiler's answer.",
+                    w.engine_name(),
+                    w.reason.short(w.engine)
+                ),
                 None => lines,
             }
         })
@@ -446,11 +452,11 @@ fn native_function_pseudocode(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOu
     Ok(ToolOutput::evidence(e))
 }
 
-/// The error for a function only Ghidra could have found, when Deep mode didn't give an answer.
-/// When Ghidra itself failed (not installed, couldn't open the program, …), that failure is the
-/// main cause and leads the message (#2209); when Ghidra answered that there is no function there,
-/// it stays a "no function" error with Ghidra's answer as the hint. Either way the details carry
-/// the typed reason.
+/// The error for a function only the Deep engine could have found, when Deep mode didn't give an
+/// answer. When the engine itself failed (not installed, couldn't open the program, …), that
+/// failure is the main cause and leads the message (#2209); when the engine answered that there
+/// is no function there, it stays a "no function" error with the engine's answer as the hint.
+/// Either way the details carry the typed reason.
 fn no_function_after_deep(e: ToolError, function: &str, why: &super::deep::NotUsed) -> ToolError {
     let hint = "The built-in analysis has no function there either: it may be data, or code reached only through a table of pointers. Try native_function_find, or xrefs to the address to find the code that uses it.";
     let details = json!({"reason": super::deep::NotUsed::CODE, "function": function.trim(), super::deep::NotUsed::CODE: why.to_json()});
@@ -883,7 +889,8 @@ mod tests {
         assert_eq!(r["confidence"], "inferred");
         assert!(r["result"]["pseudo_code"].as_str().unwrap().contains("puts(\"Hello, Craft!\")"));
         assert!(!r["limitations"].as_array().unwrap().is_empty());
-        // Deep mode without Ghidra: the built-in answer says so, instead of passing as Ghidra's.
+        // Deep mode without Zword or Ghidra: the built-in answer says so, instead of passing as
+        // an engine's.
         let store = tempfile::tempdir().unwrap();
         {
             let mut s = e.session();
@@ -892,16 +899,17 @@ mod tests {
         }
         let r = call(&e, "native_function_pseudocode", json!({"function": "main"}));
         assert_eq!(r["environment"]["engine"], "builtin");
-        let why = r["limitations"].as_array().unwrap().iter().find(|l| l["code"] == "deep_engine_unavailable").expect("says why Ghidra wasn't used");
-        assert!(why.to_string().contains("isn't installed") && why.to_string().contains("came from the built-in decompiler"), "{why}");
-        // A function the built-in analysis never mapped goes to Ghidra in Deep mode; without
-        // Ghidra the error says why rather than just "not found".
-        assert_eq!(r["result"]["engine"], "clean-room lifter (Deep mode fallback: Ghidra isn't installed)");
+        let why = r["limitations"].as_array().unwrap().iter().find(|l| l["code"] == "deep_engine_unavailable").expect("says why the Deep engine wasn't used");
+        assert!(why.to_string().contains("neither Zword nor Ghidra is installed") && why.to_string().contains("came from the built-in decompiler"), "{why}");
+        // A function the built-in analysis never mapped goes to the Deep engine in Deep mode;
+        // without Zword or Ghidra the error says why rather than just "not found".
+        assert_eq!(r["result"]["engine"], "clean-room lifter (Deep mode fallback: Zword isn't installed)");
         assert_eq!(r["result"]["deep_engine_unavailable"]["reason"], "not_installed");
-        assert!(r["summary"].as_str().unwrap().contains("Deep mode was on but Ghidra wasn't used"), "{}", r["summary"]);
+        assert_eq!(r["result"]["deep_engine_unavailable"]["engine"], "zword");
+        assert!(r["summary"].as_str().unwrap().contains("Deep mode was on but Zword wasn't used"), "{}", r["summary"]);
         let err = call_err(&e, "native_function_pseudocode", json!({"function": "FUN_7fff0000"}));
-        // Ghidra's absence is the cause, so it leads the message (#2209).
-        assert!(err.message.starts_with("Deep mode is on, but Ghidra isn't installed"), "{}", err.message);
+        // The engines' absence is the cause, so it leads the message (#2209).
+        assert!(err.message.starts_with("Deep mode is on, but neither Zword nor Ghidra is installed"), "{}", err.message);
         assert_eq!(err.code, craft_anything_evidence::ErrorCode::EngineMissing);
         assert_eq!(err.details.as_ref().unwrap()["deep_engine_unavailable"]["reason"], "not_installed");
         let hint = err.remediation.unwrap_or_default();
