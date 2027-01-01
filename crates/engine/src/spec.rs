@@ -4,8 +4,7 @@
 //! Each finding is a claim. A claim is proved only when its finding is observed or derived,
 //! every evidence id it cites is still available in the project store, and at least one cited
 //! record is observed or derived. Missing evidence or an inferred finding leaves the claim as an
-//! assumption. Proofs keep their origin: Craft Anything evidence (`ca`) or imported REA evidence
-//! (`rea`, with the original REA id and provider).
+//! assumption. Proofs keep their origin: Craft Anything evidence (`ca`).
 
 use crate::project::{Project, Purpose, write_atomic};
 use crate::session::Session;
@@ -515,7 +514,7 @@ pub fn render_spec(doc: &ClaimsDoc) -> String {
     );
     let _ = writeln!(
         s,
-        "A rule is proved only when its finding is observed or derived, every cited evidence record is available, and at least one proof is observed or derived. Missing evidence or an inferred finding leaves the rule as an assumption. REA proofs keep their original id and provider; their Craft Anything confidence is capped at derived. Its verification is `verified` when a linked check passed (`core_spec_rule_check`, `core_spec_function_match` or `core_spec_web_replay`), `gap` when one failed or the rule is only an assumption, and `untested` when it is proved without a linked check.\n"
+        "A rule is proved only when its finding is observed or derived, every cited evidence record is available, and at least one proof is observed or derived. Missing evidence or an inferred finding leaves the rule as an assumption. Its verification is `verified` when a linked check passed (`core_spec_web_replay`), `gap` when one failed or the rule is only an assumption, and `untested` when it is proved without a linked check.\n"
     );
     let _ = writeln!(s, "## Rules\n");
     if doc.claims.is_empty() {
