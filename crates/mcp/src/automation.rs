@@ -216,6 +216,8 @@ const KEY_ACCESS: &[(&str, &str, Direction)] = &[
     ("core_evidence_import", "path", Direction::Read),
     ("core_report_save", "path", Direction::Write),
     ("core_report_write", "path", Direction::Write),
+    ("core_spec_function_match", "original", Direction::Read),
+    ("core_spec_function_match", "rebuilt", Direction::Read),
     ("native_source_folder_write", "folder", Direction::Write),
 ];
 
@@ -770,7 +772,11 @@ fn is_path_key(tool: &str, key: &str) -> bool {
     if NOT_PATHS.contains(&(tool, key)) {
         return false;
     }
-    PATH_KEYS.contains(&key) || OUTPUT_KEYS.contains(&key) || INPUT_KEYS.contains(&key) || PATH_SUFFIXES.iter().any(|suffix| key.ends_with(suffix))
+    PATH_KEYS.contains(&key)
+        || OUTPUT_KEYS.contains(&key)
+        || INPUT_KEYS.contains(&key)
+        || PATH_SUFFIXES.iter().any(|suffix| key.ends_with(suffix))
+        || KEY_ACCESS.iter().any(|(named_tool, named_key, _)| *named_tool == tool && *named_key == key)
 }
 
 /// Whether `text` is absolute in any of the forms a tool would take: a Unix path, a Windows drive
