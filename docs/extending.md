@@ -172,7 +172,7 @@ an earlier failure). A web replay row there keeps only the scenario, tolerance, 
 pointer to `web-replay-report.json`, not a second copy of the report. `claims.json` and
 `spec.md` give every rule a `verification` status: `verified` (a linked check passed), `gap` (a
 linked check failed, or the rule is only an assumption), or `untested` (proved, no linked check
-yet), with its evidence origins (`ca` or `unavailable`), and cite the latest linked spec check
+yet), with its evidence origins (`ca`, `rea` or `unavailable`), and cite the latest linked spec check
 (`spec_checks`: id, kind, passed, score, summary, at). `spec.md` lists each linked check with
 its result and score. The web replay tools touch only project files and recorded evidence, so
 Clean room allows them. They live in `crates/engine/src/tools/spec_verify_tools.rs`.

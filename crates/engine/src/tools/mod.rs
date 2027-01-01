@@ -159,7 +159,6 @@ pub fn all() -> Vec<crate::ToolSpec> {
     v.extend(report_tools::specs());
     v.extend(pseudo_c_export::specs());
     v.extend(spec_tools::specs());
-    v.extend(spec_verify_tools::specs());
     v.extend(rea_tools::specs());
     v.extend(native_listing::specs());
     v.extend(native_function::specs());

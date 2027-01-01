@@ -418,3 +418,5 @@ Verified by a spec check
 Gap reported by a spec check
 Spec check {id} ({kind}): {result}
 Spec check {id} ({kind}): {result}, score {score}%
+Record a web replay scenario
+Replay a web scenario on the rebuild
