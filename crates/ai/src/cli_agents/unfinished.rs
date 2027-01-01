@@ -214,6 +214,36 @@ mod tests {
         std::fs::read_dir(dir).map(|rd| rd.flatten().count()).unwrap_or(0)
     }
 
+    /// Write a record that no turn holds, without ever taking its lock. A test that starts a
+    /// child while another test's file is open can pass a copy of the lock to the child for a
+    /// moment; a sweep then skips the record instead of counting a try.
+    fn write_unheld(dir: &Path, entry: &Entry) {
+        std::fs::create_dir_all(dir).unwrap();
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::fs::write(dir.join(format!("unheld-{n}.json")), serde_json::to_vec(entry).unwrap()).unwrap();
+    }
+
+    /// Wait for a condition with a fail-safe deadline, so a test never hangs on a bug.
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let started = std::time::Instant::now();
+        while !done() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(30), "timed out waiting for {what}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// Sweep until the sweep reports something. Another test's child can briefly hold a copy of a
+    /// record's lock right after it starts; a sweep then skips the record without counting a try.
+    /// Wait for progress instead of relying on a fixed number of spins.
+    fn wait_for_sweep(mut run: impl FnMut() -> Vec<String>) -> Vec<String> {
+        let mut said = Vec::new();
+        wait_for("a sweep to report", || {
+            said = run();
+            !said.is_empty()
+        });
+        said
+    }
+
     /// The owner of `a_killed_turns_session_is_deleted_by_the_next_sweep`: records a session, then
     /// ends the process without cleaning up, as a crash or a kill does. Run as an ordinary test, it
     /// does nothing.
@@ -251,17 +281,8 @@ mod tests {
         let (a, asked) = adapters(false);
         assert!(sweep_at_startup(d.path(), &a).is_empty(), "nothing there yet");
         let records_dir = dir_in(&crate::failure_log::dir_in(d.path()));
-        drop(Held::record(&records_dir, &Entry::new("test-sweep", "agent-cli", None, "ses_startup")).unwrap());
-        // A sweep can find the record still locked while another test's child runs, and count no
-        // try: sweep until the delete is asked for.
-        let mut said = Vec::new();
-        for _ in 0..100 {
-            said = sweep_at_startup(d.path(), &a);
-            if !said.is_empty() {
-                break;
-            }
-            assert_eq!(records(&records_dir), 1, "kept for the next sweep");
-        }
+        write_unheld(&records_dir, &Entry::new("test-sweep", "agent-cli", None, "ses_startup"));
+        let said = wait_for_sweep(|| sweep_at_startup(d.path(), &a));
         assert_eq!(*asked.lock().unwrap_or_else(PoisonError::into_inner), [("agent-cli".into(), "ses_startup".into(), None)]);
         assert_eq!(said.len(), 1, "{said:?}");
         assert_eq!(records(&records_dir), 0);
@@ -273,16 +294,12 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (a, asked) = adapters(true);
         let records_dir = dir_in(&crate::failure_log::dir_in(d.path()));
-        drop(Held::record(&records_dir, &Entry::new("test-sweep", "agent-cli", None, "ses_stuck_startup")).unwrap());
-        for _ in 0..100 {
-            if sweep_at_startup(d.path(), &a).is_empty() {
-                let asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
-                if asked.len() == 1 {
-                    break;
-                }
-            }
-            assert_eq!(records(&records_dir), 1, "kept for the next sweep");
-        }
+        write_unheld(&records_dir, &Entry::new("test-sweep", "agent-cli", None, "ses_stuck_startup"));
+        wait_for("the startup sweep to ask the adapter", || {
+            let said = sweep_at_startup(d.path(), &a);
+            assert!(said.is_empty(), "{said:?}");
+            asked.lock().unwrap_or_else(PoisonError::into_inner).len() == 1
+        });
         assert_eq!(asked.lock().unwrap_or_else(PoisonError::into_inner).len(), 1, "one try isn't a give-up yet");
         assert_eq!(records(&records_dir), 1, "kept for the next sweep");
     }
@@ -304,19 +321,8 @@ mod tests {
     fn a_failing_delete_is_tried_again_then_given_up_on() {
         let d = tempfile::tempdir().unwrap();
         let (a, asked) = adapters(true);
-        // Dropped without `done`: its lock goes, as when the process ends.
-        drop(Held::record(d.path(), &Entry::new("test-sweep", "agent-cli", None, "ses_stuck")).unwrap());
-        // A sweep can find the record still locked: a program another test starts holds a copy of
-        // this process's open files until it runs, and that sweep counts no try. So sweep until it
-        // gives up, and count the tries it asked for.
-        let mut said = Vec::new();
-        for _ in 0..100 {
-            said = sweep(d.path(), &a);
-            if !said.is_empty() {
-                break;
-            }
-            assert_eq!(records(d.path()), 1, "kept for the next sweep");
-        }
+        write_unheld(d.path(), &Entry::new("test-sweep", "agent-cli", None, "ses_stuck"));
+        let said = wait_for_sweep(|| sweep(d.path(), &a));
         assert!(said.len() == 1 && said[0].contains("ses_stuck") && said[0].contains("Do it by hand."), "{said:?}");
         assert_eq!(records(d.path()), 0);
         assert_eq!(asked.lock().unwrap_or_else(PoisonError::into_inner).len(), TRIES as usize);
@@ -329,8 +335,8 @@ mod tests {
         std::fs::write(d.path().join("y.json"), "not json").unwrap();
         // Agents whose adapter here deletes nothing: one no adapter knows (the plain adapter), and
         // a built-in one a fork's adapter may have recorded under its id.
-        drop(Held::record(d.path(), &Entry::new("no-such-agent", "agent-cli", None, "ses_other")).unwrap());
-        drop(Held::record(d.path(), &Entry::new("claude", "agent-cli", None, "ses_fork")).unwrap());
+        write_unheld(d.path(), &Entry::new("no-such-agent", "agent-cli", None, "ses_other"));
+        write_unheld(d.path(), &Entry::new("claude", "agent-cli", None, "ses_fork"));
         let (a, asked) = adapters(false);
         assert!(sweep(d.path(), &a).is_empty());
         assert!(asked.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
@@ -407,16 +413,9 @@ mod tests {
         for code in [ErrorCode::EngineMissing, ErrorCode::TimedOut] {
             let d = tempfile::tempdir().unwrap();
             let (failing, asked_fail) = adapters_with_error(code);
-            drop(Held::record(d.path(), &Entry::new("test-sweep", "agent-cli", Some(" studio-mac "), "ses_remote")).unwrap());
+            write_unheld(d.path(), &Entry::new("test-sweep", "agent-cli", Some(" studio-mac "), "ses_remote"));
 
-            let mut said = Vec::new();
-            for _ in 0..100 {
-                said = sweep(d.path(), &failing);
-                if !said.is_empty() {
-                    break;
-                }
-                assert_eq!(records(d.path()), 1, "record stays while retrying");
-            }
+            let said = wait_for_sweep(|| sweep(d.path(), &failing));
             let calls = asked_fail.lock().unwrap_or_else(PoisonError::into_inner).clone();
             assert_eq!(calls.len(), TRIES as usize);
             assert!(calls.iter().all(|(_, _, host)| host.as_deref() == Some("studio-mac")), "host must be trimmed consistently: {calls:?}");
@@ -428,13 +427,7 @@ mod tests {
             assert!(said[0].contains("Delete it on the host."), "expected remediation in message: {}", said[0]);
 
             // A fourth unreachable sweep still keeps the record and reports the host holding it.
-            let mut fourth = Vec::new();
-            for _ in 0..100 {
-                fourth = sweep(d.path(), &failing);
-                if !fourth.is_empty() {
-                    break;
-                }
-            }
+            let fourth = wait_for_sweep(|| sweep(d.path(), &failing));
             assert_eq!(asked_fail.lock().unwrap_or_else(PoisonError::into_inner).len(), (TRIES + 1) as usize);
             assert_eq!(records(d.path()), 1, "SSH session record must stay on disk on subsequent unreachable sweeps");
             assert_eq!(fourth.len(), 1, "{fourth:?}");
@@ -442,13 +435,7 @@ mod tests {
 
             // Once the SSH host comes back, the next sweep deletes the session and retires the record.
             let (working, asked_ok) = adapters(false);
-            let mut recovered = Vec::new();
-            for _ in 0..100 {
-                recovered = sweep(d.path(), &working);
-                if !recovered.is_empty() {
-                    break;
-                }
-            }
+            let recovered = wait_for_sweep(|| sweep(d.path(), &working));
             assert_eq!(*asked_ok.lock().unwrap_or_else(PoisonError::into_inner), [("agent-cli".into(), "ses_remote".into(), Some("studio-mac".into()))]);
             assert_eq!(recovered.len(), 1, "{recovered:?}");
             assert!(recovered[0].contains("Removed session ses_remote on studio-mac"), "{recovered:?}");
@@ -468,15 +455,9 @@ mod tests {
         ] {
             let d = tempfile::tempdir().unwrap();
             let (failing, asked) = adapters_with_error(code);
-            drop(Held::record(d.path(), &Entry::new("test-sweep", "agent-cli", host, id)).unwrap());
+            write_unheld(d.path(), &Entry::new("test-sweep", "agent-cli", host, id));
 
-            let mut said = Vec::new();
-            for _ in 0..100 {
-                said = sweep(d.path(), &failing);
-                if !said.is_empty() {
-                    break;
-                }
-            }
+            let said = wait_for_sweep(|| sweep(d.path(), &failing));
             let calls = asked.lock().unwrap_or_else(PoisonError::into_inner).clone();
             assert_eq!(calls.len(), TRIES as usize, "{code:?} / {host:?}");
             if host == Some("   ") {
@@ -491,14 +472,8 @@ mod tests {
         let (failing, _) = adapters_with_error(ErrorCode::EngineMissing);
         let mut saturated = Entry::new("test-sweep", "agent-cli", Some("studio-mac"), "ses_max");
         saturated.tries = u32::MAX;
-        drop(Held::record(d.path(), &saturated).unwrap());
-        let mut said = Vec::new();
-        for _ in 0..100 {
-            said = sweep(d.path(), &failing);
-            if !said.is_empty() {
-                break;
-            }
-        }
+        write_unheld(d.path(), &saturated);
+        let said = wait_for_sweep(|| sweep(d.path(), &failing));
         assert_eq!(records(d.path()), 1, "saturated unreachable SSH record stays on disk");
         assert!(said.len() == 1 && said[0].contains("studio-mac") && said[0].contains("ses_max"), "{said:?}");
     }
