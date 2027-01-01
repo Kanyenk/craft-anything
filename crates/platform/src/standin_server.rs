@@ -25,7 +25,17 @@ pub struct Request {
     pub method: String,
     pub path: String,
     pub query: String,
+    /// Request headers in arrival order, with lower-case names and trimmed values. They can hold
+    /// credentials, so don't log them.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl Request {
+    /// The first value of header `name`, ignoring letter case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
+    }
 }
 
 /// What to send back. `Content-Length`, `Connection` and CORS headers are set by the server, and a
@@ -35,12 +45,14 @@ pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// How long to wait before sending the answer. Dropping the server stops the wait early.
+    pub delay: Duration,
 }
 
 impl Response {
     /// A JSON answer.
     pub fn json(status: u16, value: &serde_json::Value) -> Response {
-        Response { status, headers: vec![("Content-Type".into(), "application/json".into())], body: value.to_string().into_bytes() }
+        Response { status, headers: vec![("Content-Type".into(), "application/json".into())], body: value.to_string().into_bytes(), delay: Duration::ZERO }
     }
 }
 
@@ -193,6 +205,7 @@ struct Head {
     method: String,
     path: String,
     query: String,
+    headers: Vec<(String, String)>,
     host: Option<String>,
     origin: Option<String>,
     content_length: usize,
@@ -223,6 +236,7 @@ fn parse_head(text: &str) -> Result<Head, Response> {
         method: method.to_string(),
         path: path.to_string(),
         query: query.to_string(),
+        headers: Vec::new(),
         host: None,
         origin: None,
         content_length: 0,
@@ -244,7 +258,9 @@ fn parse_head(text: &str) -> Result<Head, Response> {
             return Err(bad("A header name isn't valid."));
         }
         let value = value.trim_matches([' ', '\t']);
-        match name.to_ascii_lowercase().as_str() {
+        let lower = name.to_ascii_lowercase();
+        head.headers.push((lower.clone(), value.to_string()));
+        match lower.as_str() {
             "host" => {
                 hosts += 1;
                 head.host = Some(value.to_string());
@@ -385,7 +401,7 @@ fn handle(stream: TcpStream, shared: &Shared) {
             headers.push(("Access-Control-Allow-Headers".to_string(), h.to_string()));
         }
         headers.push(("Access-Control-Max-Age".to_string(), "600".to_string()));
-        let _ = write_response(&stream, &Response { status: 204, headers, body: Vec::new() }, &head.method, origin);
+        let _ = write_response(&stream, &Response { status: 204, headers, body: Vec::new(), ..Response::default() }, &head.method, origin);
         return;
     }
 
@@ -410,9 +426,26 @@ fn handle(stream: TcpStream, shared: &Shared) {
     }
 
     let method = head.method;
-    let request = Request { method: method.clone(), path: head.path, query: head.query, body };
+    let request = Request { method: method.clone(), path: head.path, query: head.query, headers: head.headers, body };
     let response = shared.answerer.answer(&request);
+    if !wait_delay(response.delay, &shared.stop) {
+        return;
+    }
     let _ = write_response(&stream, &response, &method, head.origin.as_deref());
+}
+
+/// Wait before sending an answer; `false` when the server stops during the wait.
+fn wait_delay(delay: Duration, stop: &AtomicBool) -> bool {
+    let started = Instant::now();
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        let Some(left) = delay.checked_sub(started.elapsed()).filter(|left| !left.is_zero()) else {
+            return true;
+        };
+        std::thread::sleep(left.min(Duration::from_millis(20)));
+    }
 }
 
 /// After refusing a request whose remainder is still arriving: read a little of it, so closing
@@ -507,6 +540,7 @@ mod tests {
                     status: 200,
                     headers: vec![("X-Good".into(), "yes".into()), ("X-Bad".into(), "a\r\nSet-Cookie: stolen=1".into())],
                     body: b"ok".to_vec(),
+                    ..Response::default()
                 };
             }
             Response::json(200, &serde_json::json!({"method": r.method, "path": r.path, "query": r.query, "body": String::from_utf8_lossy(&r.body)}))
@@ -725,7 +759,7 @@ mod tests {
     fn an_answerer_that_panics_only_loses_its_connection() {
         let a: Arc<dyn Answerer> = Arc::new(|r: &Request| {
             assert!(r.path != "/boom", "deliberate");
-            Response { status: 200, headers: Vec::new(), body: b"fine".to_vec() }
+            Response { status: 200, headers: Vec::new(), body: b"fine".to_vec(), ..Response::default() }
         });
         let srv = serve(0, Limits::default(), a).unwrap();
         let _ = get(srv.port, "/boom", "");
@@ -734,8 +768,12 @@ mod tests {
 
     #[test]
     fn a_status_outside_the_normal_range_is_not_sent() {
-        let a: Arc<dyn Answerer> =
-            Arc::new(|r: &Request| Response { status: r.path.trim_start_matches('/').parse().unwrap_or(200), headers: Vec::new(), body: b"x".to_vec() });
+        let a: Arc<dyn Answerer> = Arc::new(|r: &Request| Response {
+            status: r.path.trim_start_matches('/').parse().unwrap_or(200),
+            headers: Vec::new(),
+            body: b"x".to_vec(),
+            ..Response::default()
+        });
         let srv = serve(0, Limits::default(), a).unwrap();
         assert!(get(srv.port, "/101", "").starts_with("HTTP/1.1 500"));
         assert!(get(srv.port, "/700", "").starts_with("HTTP/1.1 500"));
@@ -776,5 +814,100 @@ mod tests {
         );
         assert!(origin_is_local("http://localhost") && origin_is_local("https://127.0.0.1:8443") && origin_is_local("http://[::1]:3000"));
         assert!(!origin_is_local("ftp://localhost") && !origin_is_local("http://localhost/x") && !origin_is_local("localhost"));
+    }
+
+    #[test]
+    fn the_answerer_sees_request_headers_in_any_letter_case() {
+        let seen = Arc::new(crate::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let answerer: Arc<dyn Answerer> = Arc::new(move |r: &Request| {
+            recorded.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(r.clone());
+            Response::json(200, &serde_json::json!({"ok": true}))
+        });
+        let srv = serve(0, Limits::default(), answerer).unwrap();
+        let body = br#"{"title":"x"}"#;
+        let mut raw = format!(
+            "POST /api/notes?page=2 HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer tok\r\nCookie: smoke=1\r\nX-Custom: value\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            srv.port,
+            body.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(body);
+        let answer = send(srv.port, &raw);
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+        let seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let request = seen.last().expect("the answerer saw the request");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, "/api/notes");
+        assert_eq!(request.query, "page=2");
+        assert_eq!(request.body.as_slice(), body);
+        assert_eq!(request.header("Authorization"), Some("Bearer tok"));
+        assert_eq!(request.header("cookie"), Some("smoke=1"));
+        assert_eq!(request.header("x-custom"), Some("value"));
+        assert_eq!(request.header("Content-Type"), Some("application/json"));
+        let host = format!("127.0.0.1:{}", srv.port);
+        assert!(request.headers.iter().any(|(name, value)| name == "host" && value == &host), "{:?}", request.headers);
+        assert!(request.headers.iter().all(|(name, _)| *name == name.to_ascii_lowercase()), "header names are lower-case: {:?}", request.headers);
+    }
+
+    #[test]
+    fn answers_configured_statuses_and_a_large_body() {
+        let large = vec![b'x'; 512 * 1024];
+        let large_answer = large.clone();
+        let answerer: Arc<dyn Answerer> = Arc::new(move |r: &Request| match r.path.as_str() {
+            "/missing" => Response::json(404, &serde_json::json!({"error": "not found"})),
+            "/redirect" => Response { status: 302, headers: vec![("Location".into(), "/elsewhere".into())], body: Vec::new(), ..Response::default() },
+            "/empty" => Response { status: 204, headers: Vec::new(), body: Vec::new(), ..Response::default() },
+            "/large" => Response { status: 200, headers: Vec::new(), body: large_answer.clone(), ..Response::default() },
+            _ => Response::json(200, &serde_json::json!({"ok": true})),
+        });
+        let srv = serve(0, Limits::default(), answerer).unwrap();
+        let missing = get(srv.port, "/missing", "");
+        assert!(missing.starts_with("HTTP/1.1 404") && missing.ends_with(r#"{"error":"not found"}"#), "{missing}");
+        let redirect = get(srv.port, "/redirect", "");
+        assert!(redirect.starts_with("HTTP/1.1 302") && redirect.contains("Location: /elsewhere\r\n"), "{redirect}");
+        let empty = get(srv.port, "/empty", "");
+        assert!(empty.starts_with("HTTP/1.1 204") && empty.ends_with("\r\n\r\n") && !empty.contains("Content-Length"), "{empty}");
+        let response = send(srv.port, format!("GET /large HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", srv.port).as_bytes());
+        let (head, body) = response.split_once("\r\n\r\n").expect("head and body");
+        assert!(head.starts_with("HTTP/1.1 200 OK") && head.contains(&format!("Content-Length: {}", large.len())), "{head}");
+        assert_eq!(body.len(), large.len());
+        assert!(body.bytes().all(|b| b == b'x'));
+    }
+
+    #[test]
+    fn a_delayed_answer_waits_and_is_sent_after_its_delay() {
+        let started = Instant::now();
+        let answerer: Arc<dyn Answerer> =
+            Arc::new(|_: &Request| Response { status: 200, headers: Vec::new(), body: b"late".to_vec(), delay: Duration::from_millis(150) });
+        let srv = serve(0, Limits::default(), answerer).unwrap();
+        let answer = get(srv.port, "/late", "");
+        assert!(answer.starts_with("HTTP/1.1 200 OK") && answer.ends_with("late"), "{answer}");
+        assert!(started.elapsed() >= Duration::from_millis(140), "the server waited before answering");
+    }
+
+    #[test]
+    fn dropping_the_server_stops_a_delayed_answer() {
+        let (arrived, was_arrived) = std::sync::mpsc::channel();
+        let answerer: Arc<dyn Answerer> = Arc::new(move |_: &Request| {
+            let _ = arrived.send(());
+            Response { status: 200, headers: Vec::new(), body: b"late".to_vec(), delay: Duration::from_secs(30) }
+        });
+        let srv = serve(0, Limits::default(), answerer).unwrap();
+        let port = srv.port;
+        let client = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.write_all(format!("GET /late HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).unwrap();
+            let mut answer = String::new();
+            let _ = stream.read_to_string(&mut answer);
+            answer
+        });
+        was_arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+        let started = Instant::now();
+        drop(srv);
+        let answer = client.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1), "dropping the server ended the wait promptly");
+        assert!(answer.is_empty(), "no answer is sent after the server stopped: {answer:?}");
     }
 }

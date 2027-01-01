@@ -369,3 +369,46 @@ Verified by a spec check
 Gap reported by a spec check
 Spec check {id} ({kind}): {result}
 Spec check {id} ({kind}): {result}, score {score}%
+Export pseudo-C to a folder
+Export a typed API client
+Inspect an exported API client
+Call an exported API client
+Offline check: {passed}/{calls} stand-in call(s) passed with {runtime}.
+Offline check failed: {detail}
+Offline check skipped: {detail}
+Could not read the file: {error}
+Copy
+Files
+must be a list
+Allow one live request to {target}?
+Base URL (optional)
+Body (JSON, optional)
+Body is not valid JSON: {error}
+Call
+Call an API operation
+Call an operation
+Call this operation
+Call {name}
+Calling…
+Copy body
+Could not read manifest.json: {error}
+Fill the path parameter {name}.
+HTTP {status}
+Path parameter {name}
+Query (one key=value per line)
+Query line {line} must be key=value.
+Query line {line} needs a key before '='.
+Response body
+Success: HTTP {status}
+The call failed
+The export result names no output folder.
+The response body is empty.
+The response body is truncated; only the first part is shown.
+This export has no operations to call.
+manifest.json is not valid JSON: {error}
+manifest.json names no clients.
+{bytes} byte(s)
+{ms} ms
+{method} {path} on {host}
+{operation} on {host}
+A live call to {host} is still running.

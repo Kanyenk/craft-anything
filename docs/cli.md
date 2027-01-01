@@ -59,6 +59,26 @@ commands' come from `--help`.
 - `--format` after a tool name goes to the tool when it has an option of that name; `--output-format`
   always means the output format.
 
+## API client credentials
+
+`web-api-client-credentials-set` saves `API_TOKEN` and `API_COOKIE` in the system keychain, and
+`web-api-client-credentials-forget` removes both. With `--json -`, the values travel on standard
+input, so they stay off the tool's command line and out of the process list. The placeholders in
+this example are inline; with real values, feed standard input from a prompt or a protected file
+you delete afterwards, so the values do not stay in shell history:
+
+```sh
+printf '%s' '{"api_token":"your-token","api_cookie":"session=your-cookie"}' |
+  craft-anything-cli web-api-client-credentials-set --json -
+craft-anything-cli web-api-client-credentials-forget
+```
+
+A live call (`web-api-client-call --use-stored-credentials`) prefers the system keychain per
+credential: a stored `API_TOKEN` or `API_COOKIE` replaces the matching environment variable, and
+a slot missing from the keychain keeps the value from `API_TOKEN` or `API_COOKIE`. Without
+`--use-stored-credentials`, the call reads only the environment and does not read the keychain.
+The tools never return or print a credential value.
+
 ## Environment
 
 | Variable | Flag | Notes |

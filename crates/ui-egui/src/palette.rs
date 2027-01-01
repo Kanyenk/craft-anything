@@ -199,6 +199,12 @@ pub fn show(app: &mut CraftApp, ctx: &egui::Context) {
                 app.run_tool(&id, serde_json::json!({}), Route::Palette, Consent::NotAsked);
                 app.set_mode(Mode::Experienced);
             } else {
+                // A new generation gives the form a fresh scroll area at the top.
+                let gen_id = egui::Id::unique("tool-form-generation");
+                ctx.data_mut(|d| {
+                    let next = d.get_temp::<u64>(gen_id).unwrap_or(0) + 1;
+                    d.insert_temp(gen_id, next);
+                });
                 app.state.palette.form_tool = Some(id);
                 app.state.palette.form.clear();
                 app.state.palette.form_error = None;
@@ -245,6 +251,8 @@ pub(crate) fn run_app_command(app: &mut CraftApp, c: AppCommand) {
     }
 }
 
+const FORM_TOP: f32 = 80.0;
+
 fn form(app: &mut CraftApp, ctx: &egui::Context, tool: &str) {
     let t = Tokens::get(ctx);
     let Some(spec) = app.engine.registry().get(tool).copied() else {
@@ -255,36 +263,49 @@ fn form(app: &mut CraftApp, ctx: &egui::Context, tool: &str) {
     let mut run = false;
     let mut back = false;
     let mut open = true;
+    // A long description and many fields must stay reachable: scroll the form when it would
+    // otherwise run past the bottom of the window, and start each opening at the top.
+    let form_height = (ctx.content_rect().height() - FORM_TOP - 20.0).max(240.0);
+    let generation = ctx.data(|d| d.get_temp::<u64>(egui::Id::unique("tool-form-generation")).unwrap_or(0));
     egui::Window::new(RichText::new(tr(spec.title)).font(theme::semibold(theme::BODY)))
         .id(egui::Id::unique("tool-form"))
         .open(&mut open)
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
-        .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 80.0))
+        .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, FORM_TOP))
         .show(ctx, |ui| {
-            ui.label(RichText::new(spec.summary).color(t.text_dim));
-            ui.label(RichText::new(spec.id).font(theme::mono(theme::CAPTION)).color(t.text_faint));
-            if spec.effects.needs_consent() {
-                ui.horizontal(|ui| {
-                    icons::show(ui, "shield", theme::icon::SM, t.warning);
-                    ui.label(RichText::new(tr("This runs code from the target or changes a device. Clicking Run is your OK.")).color(t.warning));
-                });
-            }
-            ui.add_space(theme::space::SM);
-            schema_form::show(ui, &fields, &mut app.state.palette.form);
-            if let Some(e) = &app.state.palette.form_error {
-                ui.colored_label(t.danger, e);
-            }
-            ui.add_space(theme::space::MD);
-            ui.horizontal(|ui| {
-                if widgets::primary_icon(ui, Some("play"), "Run", true).clicked() {
-                    run = true;
-                }
-                if widgets::secondary(ui, None, "Back").clicked() {
-                    back = true;
-                }
-            });
+            egui::ScrollArea::vertical().id_salt(("tool-form-scroll", generation)).max_height((form_height - 48.0).max(160.0)).auto_shrink([false, true]).show(
+                ui,
+                |ui| {
+                    ui.label(RichText::new(spec.summary).color(t.text_dim));
+                    ui.label(RichText::new(spec.id).font(theme::mono(theme::CAPTION)).color(t.text_faint));
+                    if spec.effects.needs_consent() {
+                        ui.horizontal(|ui| {
+                            icons::show(ui, "shield", theme::icon::SM, t.warning);
+                            ui.label(RichText::new(tr("This runs code from the target or changes a device. Clicking Run is your OK.")).color(t.warning));
+                        });
+                    }
+                    ui.add_space(theme::space::SM);
+                    let before = app.state.palette.form.clone();
+                    schema_form::show(ui, &fields, &mut app.state.palette.form);
+                    if app.state.palette.form != before {
+                        app.state.palette.form_error = None;
+                    }
+                    if let Some(e) = &app.state.palette.form_error {
+                        ui.colored_label(t.danger, e);
+                    }
+                    ui.add_space(theme::space::MD);
+                    ui.horizontal(|ui| {
+                        if widgets::primary_icon(ui, Some("play"), "Run", true).clicked() {
+                            run = true;
+                        }
+                        if widgets::secondary(ui, None, "Back").clicked() {
+                            back = true;
+                        }
+                    });
+                },
+            );
         });
     if !open {
         app.state.palette.open = false;

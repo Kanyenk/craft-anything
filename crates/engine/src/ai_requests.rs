@@ -51,7 +51,9 @@ pub struct AiRequest {
 
 pub fn record(root: &Path, request: &AiRequest) {
     match serde_json::to_value(request) {
-        Ok(entry) => journal::append(root, journal::AI_REQUEST, entry),
+        Ok(entry) => {
+            journal::append(root, journal::AI_REQUEST, entry);
+        }
         Err(e) => log::warn!("couldn't record a request: {e}"),
     }
 }

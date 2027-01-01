@@ -143,8 +143,17 @@ fn convert(ty: &str, key: &str, raw: &str) -> Result<Value, ToolArgsError> {
 
 /// Read inline JSON or `@file.json`.
 pub fn read_json_arg(raw: &str) -> Result<Value, ToolArgsError> {
+    read_json_arg_with(raw, None)
+}
+
+/// [`read_json_arg`] over the run's fixed standard input when it has one ([`crate::Context::stdin`]);
+/// `None` reads the process's own standard input.
+fn read_json_arg_with(raw: &str, stdin: Option<&crate::Stdin>) -> Result<Value, ToolArgsError> {
     let text = if raw == "-" {
-        read_stdin_json(std::io::stdin())?
+        match stdin {
+            Some(fixed) => read_fixed_json(fixed)?,
+            None => read_stdin_json(std::io::stdin())?,
+        }
     } else {
         match raw.strip_prefix('@') {
             Some(path) => std::fs::read_to_string(path).map_err(|source| ToolArgsError::ReadFile { path: path.to_string(), source })?,
@@ -171,6 +180,15 @@ fn read_bounded_json<R: std::io::Read>(input: R) -> Result<String, ToolArgsError
     let mut text = String::new();
     let read = input.take(MAX_STDIN_JSON + 1).read_to_string(&mut text).map_err(ToolArgsError::StdinRead)?;
     if read as u64 > MAX_STDIN_JSON {
+        return Err(ToolArgsError::StdinTooBig { limit: MAX_STDIN_JSON });
+    }
+    Ok(text)
+}
+
+/// The same bound for a run's fixed standard input (`Context::stdin`).
+fn read_fixed_json(input: &crate::Stdin) -> Result<String, ToolArgsError> {
+    let text = input.read_to_string(MAX_STDIN_JSON + 1).map_err(ToolArgsError::StdinRead)?;
+    if text.len() as u64 > MAX_STDIN_JSON {
         return Err(ToolArgsError::StdinTooBig { limit: MAX_STDIN_JSON });
     }
     Ok(text)
@@ -208,7 +226,13 @@ pub fn once(seen: &mut Vec<String>, key: &str) -> Result<(), ToolArgsError> {
 /// Turns the words after a tool's name into its parameters, checking them against the tool's schema
 /// before anything runs: an unknown, repeated or conflicting option, a value that is another flag, a
 /// wrong type and malformed JSON are all errors (RFC-0018 rule 1.4). `--` ends the options.
+#[cfg(test)]
 pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInvocation, ToolArgsError> {
+    parse_in(spec, schema, args, None)
+}
+
+/// Like `parse`, with the run's fixed standard input for `--json -` ([`crate::Context::stdin`]).
+pub fn parse_in(spec: &ToolSpec, schema: &Value, args: &[String], stdin: Option<&crate::Stdin>) -> Result<ToolInvocation, ToolArgsError> {
     let props = schema_props(schema);
     let mut params = Map::new();
     // Keys given by `--json`/`@file`, so an option can't silently change one of them.
@@ -270,7 +294,7 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
         if let Some((key, inline)) = long.as_ref().filter(|(k, _)| (k == "json" || k == "params") && !props.contains_key(k)) {
             once(&mut seen, "json")?;
             let raw = take_json_value(args, &mut i, key, inline.clone())?;
-            merge(&mut params, &mut from_json, &props, read_json_arg(&raw)?)?;
+            merge(&mut params, &mut from_json, &props, read_json_arg_with(&raw, stdin)?)?;
             continue;
         }
         if let Some((key, inline)) = long {
@@ -644,6 +668,18 @@ mod tests {
         use std::io::Read as _;
         assert!(read_bounded_json(big).unwrap_err().to_string().contains("over the limit"));
         assert!(read_bounded_json(&[0xffu8, 0xfe][..]).is_err(), "bad text is an error");
+    }
+
+    #[test]
+    fn fixed_input_feeds_json_parameters_and_refuses_bad_json() {
+        let r = Registry::with_all_tools();
+        let spec = r.get("core_journal_read").unwrap();
+        let args = ["--json".to_string(), "-".to_string()];
+        let schema = (spec.input_schema)();
+        let inv = parse_in(spec, &schema, &args, Some(&crate::Stdin::new("{\"limit\":1}"))).unwrap();
+        assert_eq!(inv.params, json!({"limit": 1}));
+        let bad = parse_in(spec, &schema, &args, Some(&crate::Stdin::new("not json")));
+        assert!(matches!(bad, Err(ToolArgsError::ParamsNotJson(_))));
     }
 
     /// A tool whose schema has one option of each kind, to pin the strict rules (RFC-0018 rule 1.4).

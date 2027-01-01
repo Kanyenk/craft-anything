@@ -12,6 +12,7 @@ mod error;
 mod output;
 mod rebuild_cmd;
 mod setup_cmd;
+pub mod test_credentials;
 mod tool_args;
 
 use clap::{Parser, Subcommand};
@@ -336,9 +337,12 @@ pub struct Context {
     /// The program and arguments `setup` registers with each client; `None`: this computer's
     /// `craft-anything-cli mcp` ([`craft_anything_setup::default_command`]).
     pub mcp_command: Option<Vec<String>>,
-    /// What standard input holds, for the commands that read answers or a key from it; `None`:
-    /// the real standard input.
+    /// What standard input holds, for the commands that read answers, a key or parameters (`--json -`)
+    /// from it; `None`: the real standard input.
     pub stdin: Option<Stdin>,
+    /// The API client credential store (`API_TOKEN`, `API_COOKIE`); `None`: the system keychain.
+    /// A test gives a store of its own, so saving credentials never touches the person's keychain.
+    pub api_credentials: Option<craft_anything_platform::api_credentials::ApiCredentialStore>,
     /// What a search of this computer for AIs (keys, local servers, coding-agent apps) finds; `None`:
     /// search. A test gives a fixed answer, so what it checks does not depend on what is installed.
     pub detected: Option<craft_anything_ai::detect::Detection>,
@@ -364,6 +368,16 @@ impl Stdin {
     pub fn new(text: &str) -> Self {
         Self(Arc::new(craft_anything_platform::sync::Mutex::new(std::io::Cursor::new(text.as_bytes().to_vec()))))
     }
+
+    /// Up to `limit` bytes from the front of the fixed input.
+    pub fn read_to_string(&self, limit: u64) -> std::io::Result<String> {
+        use std::io::Read as _;
+        let mut s = String::new();
+        if let Ok(mut c) = self.0.lock() {
+            (&mut *c).take(limit).read_to_string(&mut s)?;
+        }
+        Ok(s)
+    }
 }
 
 impl Context {
@@ -386,16 +400,15 @@ impl Context {
 
     /// Up to `limit` bytes of input, to its end.
     pub fn read_to_string(&self, limit: u64) -> std::io::Result<String> {
-        use std::io::Read as _;
-        let mut s = String::new();
         match &self.stdin {
-            Some(fixed) => match fixed.0.lock() {
-                Ok(mut c) => (&mut *c).take(limit).read_to_string(&mut s)?,
-                Err(_) => 0,
-            },
-            None => std::io::stdin().take(limit).read_to_string(&mut s)?,
-        };
-        Ok(s)
+            Some(fixed) => fixed.read_to_string(limit),
+            None => {
+                use std::io::Read as _;
+                let mut s = String::new();
+                std::io::stdin().take(limit).read_to_string(&mut s)?;
+                Ok(s)
+            }
+        }
     }
 
     /// The settings folder this run uses.
@@ -468,6 +481,9 @@ pub fn make_engine_in(context: &Context, project: Option<&Path>, deep_for_run: O
     // A coding agent the app started runs in the mode its run was started in (see `deep_refusal_notice`).
     let agent_env = std::env::var_os(craft_anything_engine::AGENT_ENV);
     session.deep_for_run = craft_anything_engine::cli_run_mode(agent_env.as_deref(), deep_for_run).deep_for_run;
+    if let Some(store) = &context.api_credentials {
+        session.ext.insert(Arc::new(store.clone()));
+    }
     if let Some(dir) = project {
         session.open_project(open_or_create_project(dir)?)?;
     }
@@ -954,7 +970,7 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
     let schema = engine.registry().input_schema(&spec);
     let takes_compact = schema.pointer("/properties/compact").is_some();
     io.pretty = !(cli.compact || (compact_after && !takes_compact));
-    let inv = match tool_args::parse(&spec, &schema, rest) {
+    let inv = match tool_args::parse_in(&spec, &schema, rest, cli.context.stdin.as_ref()) {
         Ok(i) => i,
         Err(e) => return usage(io, e),
     };

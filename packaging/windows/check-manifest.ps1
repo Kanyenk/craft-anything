@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Check that craft-anything.exe embeds assets/windows.manifest as its RT_MANIFEST resource.
+  Check that a built Windows executable embeds assets/windows.manifest as its RT_MANIFEST
+  resource.
 
 .DESCRIPTION
   Reads resource type 24 (RT_MANIFEST), id 1, through the Win32 resource API with
@@ -10,20 +11,56 @@
 
 .PARAMETER Exe
   Built executable to inspect. Defaults to target\debug\craft-anything.exe (honoring
-  CARGO_TARGET_DIR).
+  CARGO_TARGET_DIR). With -UiTest, defaults to the ui-egui library test executable that Cargo
+  reports.
 
 .PARAMETER Manifest
   Expected manifest file. Defaults to assets\windows.manifest at the repository root.
+
+.PARAMETER UiTest
+  Check the ui-egui library unit-test executable instead of the app. Cargo reports where it put
+  that executable, so this works across Cargo versions and target folders.
 #>
 param(
   [string] $Exe,
-  [string] $Manifest
+  [string] $Manifest,
+  [switch] $UiTest
 )
 $ErrorActionPreference = 'Stop'
+if ($Exe -and $UiTest) {
+  throw '-Exe and -UiTest cannot be used together; give the test executable as -Exe, or use -UiTest alone'
+}
 $Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $Exe) {
-  $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
-  $Exe = Join-Path $TargetDir 'debug\craft-anything.exe'
+  if ($UiTest) {
+    # Ask Cargo for the test executable path instead of guessing its folder: Cargo has moved
+    # test binaries between target\debug\deps and target\debug\build\...\out.
+    Push-Location -LiteralPath $Root
+    try {
+      $messages = & cargo test --locked -p craft-anything-ui-egui --lib --no-run --message-format=json-render-diagnostics
+      $CargoCode = $LASTEXITCODE
+    } finally {
+      Pop-Location
+    }
+    if ($CargoCode -ne 0) {
+      throw "cargo test --no-run -p craft-anything-ui-egui --lib failed with exit code $CargoCode"
+    }
+    $artifact = $null
+    foreach ($line in $messages) {
+      try { $message = $line | ConvertFrom-Json } catch { continue }
+      if ($message.reason -ne 'compiler-artifact' -or -not $message.executable -or -not $message.profile.test) { continue }
+      if (-not ($message.target.kind -contains 'lib')) { continue }
+      if ($message.target.name -notin @('craft_anything_ui_egui', 'craft-anything-ui-egui')) { continue }
+      $artifact = $message
+    }
+    if (-not $artifact) {
+      throw 'cargo reported no ui-egui library test executable'
+    }
+    $Exe = $artifact.executable
+  } else {
+    $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
+    $Exe = Join-Path $TargetDir 'debug\craft-anything.exe'
+  }
 }
 if (-not $Manifest) {
   $Manifest = Join-Path $Root 'assets\windows.manifest'

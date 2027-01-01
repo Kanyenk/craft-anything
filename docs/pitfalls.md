@@ -707,28 +707,28 @@ redraw continuously, and compare the cost of one frame.
 Windows loads only for a binary whose manifest asks for it. The desktop app embeds that manifest
 (`assets/windows.manifest`, shared with `crates/ui-egui/build.rs`; `craft-anything-cli` keeps
 its own DPI-aware manifest), but `cargo test -p craft-anything-ui-egui` links its own test
-executables, which carried only the toolchain's
-default manifest (MinGW's `default-manifest.o`, added by GCC's specs), so the loader found no
-`TaskDialog` in the v5 DLL. Embed the v6 manifest from `assets/windows.manifest` on Windows, in
-`apps/craft-anything/build.rs` and `crates/ui-egui/build.rs`, and run one ui-egui test on Windows
-to see it start. The gate's
+executables, which carried only the toolchain's default manifest (MinGW's `default-manifest.o`,
+added by GCC's specs), so the loader found no `TaskDialog` in the v5 DLL. Embed the v6 manifest
+from `assets/windows.manifest` on Windows, in `apps/craft-anything/build.rs` and
+`crates/ui-egui/build.rs`, and run one ui-egui test on Windows to see it start. The gate's
 `windows-2022` leg (MSVC) runs the ui-egui library tests (`cargo test --locked -p
 craft-anything-ui-egui --lib`) after the platform tests, then builds the app (`cargo build
 --locked -p craft-anything`), all with `CRAFT_ANYTHING_REQUIRE_WINRES=1` (`windows-env` in
 `.github/workflows/ci.yml`), so a ui-egui test binary that stops before its first test, a
 failing test, or a build script that cannot embed the shared manifest fails CI. After the
-build, `packaging/windows/check-manifest.ps1` reads `RT_MANIFEST` id 1 from the built exe with
-the Win32 resource API and compares its bytes with `assets/windows.manifest`, so an absent or
-different manifest fails even if `rc.exe` reported success. Both Windows
-toolchains ran the full ui-egui suite (`cargo test -p craft-anything-ui-egui --tests`, 17 test
-binaries): GNU with rustc 1.99.1 and MinGW, whose test executables import `comctl32.dll`
-(`TaskDialog`, `TaskDialogIndirect`) and need the manifest; MSVC with rustc 1.101.0, VS 2019
-Build Tools 14.29 and Windows SDK 10.0.19041, whose test executables imported no `comctl32.dll`
-(the MSVC linker dropped the unused imports), so the manifest is defensive there. Older binutils
-may print a harmless `.rsrc merge failure: multiple non-default manifests` warning: the first
-manifest (ours) still loads. MSVC's `rc.exe` and `link.exe` merged the manifest with no
-warning, and a full MSVC build of `craft-anything.exe` embeds `assets/windows.manifest` byte
-for byte as `RT_MANIFEST` 1.
+build, `packaging/windows/check-manifest.ps1` reads `RT_MANIFEST` id 1 with the Win32 resource
+API and compares its bytes with `assets/windows.manifest`, first for the built app exe and then
+with `-UiTest` for the ui-egui library test executable Cargo reports, so an absent or different
+manifest fails even if `rc.exe` reported success and even when an MSVC test binary starts
+without it. Both Windows toolchains ran the full ui-egui suite (`cargo test -p
+craft-anything-ui-egui --tests`, 17 test binaries): GNU with rustc 1.99.1 and MinGW, whose test
+executables import `comctl32.dll` (`TaskDialog`, `TaskDialogIndirect`) and need the manifest;
+MSVC with rustc 1.101.0, VS 2019 Build Tools 14.29 and Windows SDK 10.0.19041, whose test
+executables imported no `comctl32.dll` (the MSVC linker dropped the unused imports), so the
+manifest is defensive there. Older binutils may print a harmless `.rsrc merge failure: multiple
+non-default manifests` warning: the first manifest (ours) still loads. MSVC's `rc.exe` and
+`link.exe` merged the manifest with no warning, and a full MSVC build of `craft-anything.exe`
+embeds `assets/windows.manifest` byte for byte as `RT_MANIFEST` 1.
 
 ## Design
 
