@@ -27,6 +27,8 @@ bitflags = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 toml = { workspace = true }
+# OpenAPI documents written as YAML (API client export input).
+yaml-rust2 = "0.10"
 sha2 = { workspace = true }
 hex = { workspace = true }
 regex = { workspace = true }

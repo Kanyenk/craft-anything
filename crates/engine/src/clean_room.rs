@@ -125,6 +125,10 @@ pub const TOOLS: &[&str] = &[
     // from outside (a policy call; drop these two lines to make them Deep-only).
     "web_site_sign_in",
     "web_site_sign_out",
+    // Saving and forgetting API client credentials for exported clients: touches no target, page
+    // or browser, only the system keychain (like the asset keys).
+    "web_api_client_credentials_set",
+    "web_api_client_credentials_forget",
     // Checks a script's form; it touches no target and starts no browser.
     "web_walkthrough_check",
     // A program watched from outside: its window, the controls on its screen, a recorded run.

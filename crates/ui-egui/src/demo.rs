@@ -135,6 +135,12 @@ pub fn deep(app: &mut CraftApp) {
 
 /// A headless app over `engine` (no disk writes, no dialogs).
 pub fn app(engine: Arc<Engine>) -> CraftApp {
+    app_with_credentials(engine, craft_anything_platform::api_credentials::ApiCredentialStore::memory())
+}
+
+/// A headless app over `engine` with its own API credential store, for tests that script
+/// keychain answers without touching the person's real keychain.
+pub fn app_with_credentials(engine: Arc<Engine>, credentials: craft_anything_platform::api_credentials::ApiCredentialStore) -> CraftApp {
     // AI changes made in a demo or a test (adding, turning off, removing one) go to a folder of
     // its own, never the person's settings or system keychain.
     let store = isolated_demo_dir("app");
@@ -148,6 +154,8 @@ pub fn app(engine: Arc<Engine>) -> CraftApp {
         }
     }
     let mut app = CraftApp::new(engine, hub);
+    app.engine.session().ext.insert(Arc::new(credentials.clone()));
+    app.api_client = crate::api_client_call::State::with_store(credentials);
     app.persist = false;
     app.headless = true;
     app.backends = vec![BackendConfig {

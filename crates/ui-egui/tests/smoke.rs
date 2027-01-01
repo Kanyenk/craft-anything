@@ -6664,3 +6664,1056 @@ fn the_built_by_menu_says_and_changes_the_choice_for_assistive_tech() {
     assert_eq!(combo.accesskit_node().data().is_expanded(), Some(false), "Escape closes the list");
     assert!(combo.is_focused(), "focus stays on the drop-down");
 }
+
+/// The API client export panel lists one Call button per operation, asks for consent before a live
+/// request, and shows what the tool returned afterwards.
+#[test]
+fn api_client_export_panel_calls_an_operation_only_after_consent() {
+    use craft_anything_engine::evidence::{Confidence, Coverage, Environment, EvidenceBuilder, Subject};
+    use craft_anything_ui_egui::state::{CenterTab, Fill};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("manifest.json");
+    std::fs::write(
+        &manifest,
+        json!({
+            "format": "craft-anything-api-client",
+            "version": 1,
+            "language": "python",
+            "clients": [{
+                "host": "api.example.test",
+                "folder": "clients/api.example.test",
+                "operations": 1,
+                "samples": 1,
+                "operations_list": [{"method": "GET", "path": "/notes", "name": "get_notes", "samples": 1, "statuses": ["2xx"]}]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let readme = dir.path().join("README.md");
+    std::fs::write(&readme, "README").unwrap();
+    let export = EvidenceBuilder::new(
+        "web_api_client_export",
+        Subject { kind: "openapi".into(), sha256: None, name: Some("api.yaml".into()) },
+        Environment::builtin(true),
+    )
+    .summary("Wrote a client.")
+    .confidence(Confidence::Derived)
+    .coverage(Coverage::complete(1))
+    .result(json!({
+        "output_directory": dir.path().display().to_string(),
+        "manifest": manifest.display().to_string(),
+        "readme": readme.display().to_string(),
+        "clients": [{
+            "host": "api.example.test",
+            "client": dir.path().join("clients/api.example.test/client.py").display().to_string(),
+            "readme": readme.display().to_string()
+        }]
+    }))
+    .build()
+    .unwrap();
+    let mut h = harness(move || {
+        let mut a = demo::app(demo::engine(Mode::Experienced, true));
+        demo::deep(&mut a);
+        a.state.screen = Screen::Workbench;
+        a.state.center = CenterTab::Result;
+        a.state.views.insert(CenterTab::Result, Fill::Ready(Box::new(export)));
+        a
+    });
+    h.run_steps(4);
+    h.get_by_label("Call get_notes").click_accesskit();
+    h.run_steps(2);
+    use egui::accesskit::Role;
+    h.get_by_role_and_label(Role::MultilineTextInput, "Query (one key=value per line)");
+    h.get_by_role_and_label(Role::MultilineTextInput, "Body (JSON, optional)");
+    h.get_by_role_and_label(Role::TextInput, "Base URL (optional)");
+    h.get_by_label("Call this operation").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Call this operation").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label_contains("Allow one live request to api.example.test?");
+    assert!(h.state().jobs.running().next().is_none(), "nothing runs before the person allows it");
+    assert!(h.query_by_label_contains("The call failed").is_none());
+    h.get_by_label("Allow once").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Allow once").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the live call job finished");
+    h.run_steps(2);
+    h.get_by_label_contains("The call failed");
+    assert!(h.query_all_by_label_contains("the client file").next().is_some(), "the failure names the missing client file");
+}
+
+/// A live-call result is shown as a card with its status, body and truncation, not as raw JSON.
+#[test]
+fn api_client_call_evidence_shows_status_body_and_truncation() {
+    use craft_anything_engine::evidence::{Authority, Confidence, Coverage, Environment, EvidenceBuilder, Subject};
+    use craft_anything_ui_egui::state::{CenterTab, Fill};
+    use serde_json::json;
+    let call = EvidenceBuilder::new(
+        "web_api_client_call",
+        Subject { kind: "api_client_export".into(), sha256: None, name: Some("api.example.test".into()) },
+        Environment::builtin(true),
+    )
+    .summary("Called GET /notes.")
+    .confidence(Confidence::Observed)
+    .authority(Authority::OutsideService)
+    .coverage(Coverage::complete(1))
+    .result(json!({
+        "host": "api.example.test",
+        "operation": "get_notes",
+        "method": "GET",
+        "path": "/notes",
+        "status": "2xx",
+        "ok": true,
+        "body_text": "{\"notes\":[]}",
+        "body_truncated": true,
+        "body_bytes": 70000,
+        "duration_ms": 12,
+        "token_from_env": true,
+        "cookie_from_env": false
+    }))
+    .build()
+    .unwrap();
+    let mut h = harness(move || {
+        let mut a = demo::app(demo::engine(Mode::Experienced, true));
+        demo::deep(&mut a);
+        a.state.screen = Screen::Workbench;
+        a.state.center = CenterTab::Result;
+        a.state.views.insert(CenterTab::Result, Fill::Ready(Box::new(call)));
+        a
+    });
+    h.run_steps(4);
+    h.get_by_label_contains("Success: HTTP 2xx");
+    h.get_by_label_contains("The response body is truncated; only the first part is shown.");
+    h.get_by_label_contains("{\"notes\":[]}");
+    h.get_by_label_contains("API_COOKIE was not set in the system keychain or the app's environment: no cookie was sent.");
+}
+
+/// A minimal API client export evidence record with one operation and no client file. Used by
+/// tests that stop before a real call (cancellation, Clean room refusal).
+fn api_client_manifest_export() -> (tempfile::TempDir, craft_anything_engine::evidence::Evidence) {
+    use craft_anything_engine::evidence::{Confidence, Coverage, Environment, EvidenceBuilder, Subject};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("manifest.json");
+    std::fs::write(
+        &manifest,
+        json!({
+            "format": "craft-anything-api-client",
+            "version": 1,
+            "language": "python",
+            "clients": [{
+                "host": "api.example.test",
+                "folder": "clients/api.example.test",
+                "operations": 1,
+                "samples": 1,
+                "operations_list": [{"method": "GET", "path": "/notes", "name": "get_notes", "samples": 1, "statuses": ["2xx"]}]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let readme = dir.path().join("README.md");
+    std::fs::write(&readme, "README").unwrap();
+    let export = EvidenceBuilder::new(
+        "web_api_client_export",
+        Subject { kind: "openapi".into(), sha256: None, name: Some("api.yaml".into()) },
+        Environment::builtin(true),
+    )
+    .summary("Wrote a client.")
+    .confidence(Confidence::Derived)
+    .coverage(Coverage::complete(1))
+    .result(json!({
+        "output_directory": dir.path().display().to_string(),
+        "manifest": manifest.display().to_string(),
+        "readme": readme.display().to_string(),
+        "clients": [{
+            "host": "api.example.test",
+            "client": dir.path().join("clients/api.example.test/client.py").display().to_string(),
+            "readme": readme.display().to_string()
+        }]
+    }))
+    .build()
+    .unwrap();
+    (dir, export)
+}
+
+/// A real exported Python API client, written by `web_api_client_export` from a small HAR capture.
+/// The client reaches `/api/notes/{n}` on host `a.test` through `get_api_notes_by_n`.
+fn api_client_real_export() -> (tempfile::TempDir, craft_anything_engine::evidence::Evidence) {
+    use craft_anything_engine::{CallOptions, Caller, Consent, ToolOutput};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let har = dir.path().join("cap.har");
+    let capture = json!({"log": {"version": "1.2", "entries": [
+        {"request": {"method": "GET", "url": "https://a.test/api/notes/1?page=2", "headers": []},
+         "response": {"status": 200, "headers": [], "content": {"size": 2, "mimeType": "application/json", "text": "{\"id\":1}"}}},
+        {"request": {"method": "POST", "url": "https://a.test/api/notes", "headers": [], "postData": {"mimeType": "application/json", "text": "{\"title\":\"x\"}"}},
+         "response": {"status": 201, "headers": [], "content": {"size": 2, "mimeType": "application/json", "text": "{\"id\":2}"}}}
+    ]}});
+    std::fs::write(&har, serde_json::to_vec(&capture).unwrap()).unwrap();
+    let engine = demo::engine(Mode::Experienced, true);
+    engine.session().settings.deep_mode = true;
+    let out = dir.path().join("client");
+    let output = engine
+        .call(
+            "web_api_client_export",
+            json!({"path": har, "output_directory": out, "literal_segments": ["api", "notes"]}),
+            CallOptions::new(Caller::Ui).with_consent(Consent::Granted),
+        )
+        .unwrap();
+    let ToolOutput::Evidence(evidence) = output else { panic!("the export returns evidence") };
+    (dir, *evidence)
+}
+
+/// A loopback server for inline-call tests: 404 for missing path values, else 200 with a marker.
+fn api_client_call_server() -> (
+    craft_anything_platform::standin_server::LoopbackServer,
+    std::sync::Arc<craft_anything_platform::sync::Mutex<Vec<craft_anything_platform::standin_server::Request>>>,
+) {
+    use craft_anything_platform::standin_server::{Answerer, Limits, Request, Response, serve};
+    use craft_anything_platform::sync::Mutex;
+    use serde_json::json;
+    use std::sync::Arc;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&seen);
+    let answerer: Arc<dyn Answerer> = Arc::new(move |request: &Request| {
+        recorded.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(request.clone());
+        if request.path.starts_with("/api/notes/missing") {
+            Response::json(404, &json!({"error": "not found"}))
+        } else {
+            Response::json(200, &json!({"ok": true, "echo": "inline-marker-xyz"}))
+        }
+    });
+    let server = serve(0, Limits::default(), answerer).unwrap();
+    (server, seen)
+}
+
+fn api_client_workbench_app(mut a: CraftApp, export: craft_anything_engine::evidence::Evidence) -> CraftApp {
+    use craft_anything_ui_egui::state::{CenterTab, Fill};
+    a.state.screen = Screen::Workbench;
+    a.state.center = CenterTab::Result;
+    a.state.views.insert(CenterTab::Result, Fill::Ready(Box::new(export)));
+    a
+}
+
+/// Clean room refuses a live call, asks for Deep mode, and leaves the panel usable after "Not now".
+#[test]
+fn api_client_export_panel_clean_room_refusal_opens_deep_mode() {
+    use craft_anything_ui_egui::state::Modal;
+    let (_dir, export) = api_client_manifest_export();
+    let mut h = harness(move || api_client_workbench_app(demo::app(demo::engine(Mode::Experienced, true)), export));
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    h.get_by_label("Call get_notes").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label("Call this operation").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Call this operation").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label_contains("Allow one live request to api.example.test?");
+    h.get_by_label("Allow once").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Allow once").click_accesskit();
+    assert!(
+        wait(&mut h, |a| a.state.modal == Some(Modal::DeepMode) && a.jobs.running().next().is_none()),
+        "Clean room refuses the live call and asks for Deep mode"
+    );
+    h.run_steps(2);
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "a Clean room refusal is a question, not an error: {:?}", h.state().state.toasts);
+    assert!(h.query_all_by_label_contains("Looking inside needs Deep mode").next().is_some(), "the Deep mode dialog is shown");
+    h.get_by_label("Not now").hover();
+    h.run_steps(2);
+    h.get_by_label("Not now").click();
+    h.run_steps(3);
+    assert_eq!(h.state().state.modal, None);
+    // The refused job is cleared: no spinner stays and the operation can be picked again.
+    assert!(h.query_by_label_contains("Calling…").is_none());
+    h.get_by_label("Call get_notes");
+    assert!(h.query_by_label_contains("The call failed").is_none());
+}
+
+/// Cancelling the call form closes it; cancelling the consent card returns to the form. Neither
+/// starts a job nor shows a result.
+#[test]
+fn api_client_call_form_and_consent_can_be_cancelled() {
+    use egui::accesskit::Role;
+    let (_dir, export) = api_client_manifest_export();
+    let mut h = harness(move || api_client_workbench_app(demo::app(demo::engine(Mode::Experienced, true)), export));
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+
+    h.get_by_label("Call get_notes").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label("Call this operation");
+    h.get_by_role_and_label(Role::Button, "Cancel").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Cancel").click_accesskit();
+    h.run_steps(2);
+    assert!(h.query_by_label("Call this operation").is_none(), "Cancel closes the form");
+    assert!(h.query_by_label_contains("Allow one live request").is_none());
+    assert!(h.query_by_label_contains("The call failed").is_none());
+    assert!(h.state().jobs.running().next().is_none(), "Cancel starts no job");
+
+    h.get_by_label("Call get_notes").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label("Call this operation").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Call this operation").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label_contains("Allow one live request to api.example.test?");
+    assert!(h.state().jobs.running().next().is_none(), "you are asked before anything runs");
+    h.get_by_role_and_label(Role::Button, "Cancel").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Cancel").click_accesskit();
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("Allow one live request").is_none(), "Cancel closes the consent card");
+    h.get_by_label("Call this operation");
+    assert!(h.state().jobs.running().next().is_none(), "cancelling consent starts no job");
+    assert!(h.query_by_label_contains("The call failed").is_none());
+}
+
+/// Credentials saved from the panel go to the credential store only; a live call uses them only
+/// after "Allow once", shows a success card, and forget removes them.
+#[test]
+fn api_client_export_panel_stores_credentials_and_calls_inline() {
+    use egui::accesskit::Role;
+    let (_dir, export) = api_client_real_export();
+    let (server, seen) = api_client_call_server();
+    let base = server.url();
+    let mut h = harness(move || {
+        let mut a = demo::app(demo::engine(Mode::Experienced, true));
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    h.get_by_label("API_TOKEN: not saved");
+    h.get_by_label("API_COOKIE: not saved");
+
+    let enter = |h: &mut Harness<'static, CraftApp>, role: Role, label: &str, text: &str| {
+        let field = h.get_by_role_and_label(role, label);
+        field.scroll_to_me();
+        h.run_steps(2);
+        h.get_by_role_and_label(role, label).focus();
+        h.run_steps(2);
+        h.get_by_role_and_label(role, label).type_text(text);
+        h.run_steps(1);
+    };
+    enter(&mut h, Role::PasswordInput, "API_TOKEN", "stored-token-123");
+    enter(&mut h, Role::PasswordInput, "API_COOKIE", "session=stored-cookie-456");
+    h.get_by_label("Save in keychain").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Save in keychain").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the keychain save job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    assert!(seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty(), "saving credentials sends no request");
+
+    h.get_by_label("Call get_api_notes_by_n").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Call get_api_notes_by_n").click_accesskit();
+    h.run_steps(2);
+    enter(&mut h, Role::TextInput, "Path parameter n", "7");
+    enter(&mut h, Role::TextInput, "Base URL (optional)", &base);
+    h.get_by_label("Call this operation").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Call this operation").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label_contains("Allow one live request to");
+    assert!(
+        h.query_by_label("This contacts the real service, not the local stand-in. API_TOKEN and API_COOKIE from the system keychain or the app's environment are sent if set. Nothing is sent until you allow it.").is_some(),
+        "consent says stored credentials are sent and nothing is sent before Allow once"
+    );
+    assert!(seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty(), "nothing is sent before Allow once");
+    assert!(h.state().jobs.running().next().is_none(), "no live call job runs before Allow once");
+    h.get_by_label("Allow once").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Allow once").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the live call job finishes");
+    h.run_steps(4);
+
+    let requests = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    assert_eq!(requests.len(), 1, "only one live request went out");
+    let last = requests.last().unwrap();
+    assert_eq!(last.method, "GET");
+    assert_eq!(last.path, "/api/notes/7");
+    assert_eq!(last.header("authorization"), Some("Bearer stored-token-123"));
+    assert_eq!(last.header("cookie"), Some("session=stored-cookie-456"));
+    h.get_by_label_contains("Success: HTTP 2xx");
+    h.get_by_label_contains("inline-marker-xyz");
+    assert!(h.query_by_label_contains("The call failed").is_none());
+    assert!(h.query_by_label_contains("No credentials were sent").is_none(), "stored credentials count as sent");
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "no error toast: {:?}", h.state().state.toasts);
+
+    h.get_by_label("Forget stored credentials").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the keychain forget job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: not saved");
+    h.get_by_label("API_COOKIE: not saved");
+}
+
+/// A keychain read error keeps the stored-credential card usable: the tool's message and
+/// remediation are shown, "Try again" starts another read, replaces the old error when that read
+/// also fails, and when a read succeeds the error and its toast disappear and the stored status is
+/// shown.
+#[test]
+fn api_client_credentials_read_error_can_be_retried() {
+    use craft_anything_platform::api_credentials::{ApiCredentialStore, CredentialBackend, CredentialSlot, StoredApiCredentials};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ScriptedReads {
+        reads: AtomicUsize,
+    }
+
+    impl CredentialBackend for ScriptedReads {
+        fn load(&self) -> Result<StoredApiCredentials, String> {
+            match self.reads.fetch_add(1, Ordering::SeqCst) {
+                0 => Err("The system keychain could not be read (locked).".into()),
+                1 => Err("The system keychain could not be read (denied).".into()),
+                _ => Ok(StoredApiCredentials { token: Some("stored-token".into()), cookie: None }),
+            }
+        }
+
+        fn save(&self, _: CredentialSlot, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn forget_all(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let (_dir, export) = api_client_manifest_export();
+    let store = ApiCredentialStore::with_backend(Arc::new(ScriptedReads { reads: AtomicUsize::new(0) }));
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the failing credential read finishes");
+    h.run_steps(3);
+    assert!(
+        h.query_all_by_label_contains("could not read the stored API credentials: The system keychain could not be read (locked).").next().is_some(),
+        "the read error uses the tool's message"
+    );
+    assert!(h.query_all_by_label_contains("Unlock your system keychain, then try again.").next().is_some(), "the read error shows the tool's remediation");
+    assert!(h.query_by_label_contains("API_TOKEN: saved").is_none(), "nothing is shown as saved after a failed read");
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the failing credential re-read finishes");
+    h.run_steps(3);
+    assert!(h.query_all_by_label_contains("The system keychain could not be read (denied).").next().is_some(), "the new read error is shown");
+    assert!(h.query_by_label_contains("(locked)").is_none(), "the previous error message is gone");
+    assert!(h.state().state.toasts.iter().any(|(text, err)| *err && text.contains("(denied)")), "the new read error is toasted");
+    assert!(!h.state().state.toasts.iter().any(|(text, _)| text.contains("(locked)")), "the previous error toast is gone: {:?}", h.state().state.toasts);
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the credential re-read finishes");
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("The system keychain could not be read").is_none(), "the error message disappears after the successful re-read");
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: not saved");
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the stale error toast is gone: {:?}", h.state().state.toasts);
+}
+
+/// A credential backend for the UI credential tests: two in-memory slots and scripted failures.
+struct ScriptedCredentials {
+    token: craft_anything_platform::sync::Mutex<Option<String>>,
+    cookie: craft_anything_platform::sync::Mutex<Option<String>>,
+    fail_cookie_save_times: std::sync::atomic::AtomicUsize,
+    panic_cookie_save_times: std::sync::atomic::AtomicUsize,
+    cookie_save_calls: std::sync::atomic::AtomicUsize,
+    fail_forget_times: std::sync::atomic::AtomicUsize,
+    panic_forget_times: std::sync::atomic::AtomicUsize,
+    fail_load_times: std::sync::atomic::AtomicUsize,
+    panic_load_times: std::sync::atomic::AtomicUsize,
+    fail_load_after_forget: bool,
+    keep_after_forget: bool,
+    forgets: std::sync::atomic::AtomicUsize,
+}
+
+impl ScriptedCredentials {
+    fn new(token: Option<&str>, cookie: Option<&str>) -> Self {
+        ScriptedCredentials {
+            token: craft_anything_platform::sync::Mutex::new(token.map(str::to_string)),
+            cookie: craft_anything_platform::sync::Mutex::new(cookie.map(str::to_string)),
+            fail_cookie_save_times: std::sync::atomic::AtomicUsize::new(0),
+            panic_cookie_save_times: std::sync::atomic::AtomicUsize::new(0),
+            cookie_save_calls: std::sync::atomic::AtomicUsize::new(0),
+            fail_forget_times: std::sync::atomic::AtomicUsize::new(0),
+            panic_forget_times: std::sync::atomic::AtomicUsize::new(0),
+            fail_load_times: std::sync::atomic::AtomicUsize::new(0),
+            panic_load_times: std::sync::atomic::AtomicUsize::new(0),
+            fail_load_after_forget: false,
+            keep_after_forget: false,
+            forgets: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl craft_anything_platform::api_credentials::CredentialBackend for ScriptedCredentials {
+    fn load(&self) -> Result<craft_anything_platform::api_credentials::StoredApiCredentials, String> {
+        use std::sync::atomic::Ordering;
+        if self.fail_load_times.load(Ordering::SeqCst) > 0 {
+            self.fail_load_times.fetch_sub(1, Ordering::SeqCst);
+            return Err("The system keychain is locked.".into());
+        }
+        if self.panic_load_times.load(Ordering::SeqCst) > 0 {
+            self.panic_load_times.fetch_sub(1, Ordering::SeqCst);
+            panic!("test keychain worker panic");
+        }
+        if self.fail_load_after_forget && self.forgets.load(Ordering::SeqCst) > 0 {
+            return Err("The system keychain is locked.".into());
+        }
+        Ok(craft_anything_platform::api_credentials::StoredApiCredentials {
+            token: self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
+            cookie: self.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
+        })
+    }
+
+    fn save(&self, slot: craft_anything_platform::api_credentials::CredentialSlot, value: &str) -> Result<(), String> {
+        use craft_anything_platform::api_credentials::CredentialSlot;
+        use std::sync::atomic::Ordering;
+        match slot {
+            CredentialSlot::Token => {
+                *self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(value.to_string());
+                Ok(())
+            }
+            CredentialSlot::Cookie => {
+                self.cookie_save_calls.fetch_add(1, Ordering::SeqCst);
+                if self.panic_cookie_save_times.load(Ordering::SeqCst) > 0 {
+                    self.panic_cookie_save_times.fetch_sub(1, Ordering::SeqCst);
+                    panic!("test keychain worker panic");
+                }
+                if self.fail_cookie_save_times.load(Ordering::SeqCst) > 0 {
+                    self.fail_cookie_save_times.fetch_sub(1, Ordering::SeqCst);
+                    return Err("The system keychain is locked.".into());
+                }
+                *self.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(value.to_string());
+                Ok(())
+            }
+        }
+    }
+
+    fn forget_all(&self) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        if self.panic_forget_times.load(Ordering::SeqCst) > 0 {
+            self.panic_forget_times.fetch_sub(1, Ordering::SeqCst);
+            panic!("test keychain worker panic");
+        }
+        if self.fail_forget_times.load(Ordering::SeqCst) > 0 {
+            self.fail_forget_times.fetch_sub(1, Ordering::SeqCst);
+            return Err("The system keychain is locked.".into());
+        }
+        self.forgets.fetch_add(1, Ordering::SeqCst);
+        if !self.keep_after_forget {
+            *self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            *self.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        }
+        Ok(())
+    }
+}
+
+fn api_client_enter_password(h: &mut Harness<'static, CraftApp>, label: &str, text: &str) {
+    use egui::accesskit::Role;
+    h.get_by_role_and_label(Role::PasswordInput, label).scroll_to_me();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::PasswordInput, label).focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::PasswordInput, label).type_text(text);
+    h.run_steps(1);
+}
+
+/// A read error shows the same message and keychain remediation as the tool; a successful retry
+/// clears both and shows the stored status.
+#[test]
+fn api_client_credentials_read_error_uses_the_tool_message_and_remediation() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { fail_load_times: 1.into(), ..ScriptedCredentials::new(Some("saved-token"), None) });
+    let store = ApiCredentialStore::with_backend(backend);
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the failing credential read finishes");
+    h.run_steps(3);
+    let message = "could not read the stored API credentials: The system keychain is locked.";
+    let remediation =
+        "Unlock your system keychain, then try again. If this computer has no usable keychain, pass API_TOKEN and API_COOKIE in the environment instead.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the tool's read message is shown");
+    assert!(h.query_all_by_label_contains(remediation).next().is_some(), "the tool's remediation is shown");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message) && text.contains(remediation)),
+        "the read error is toasted with its remediation: {:?}",
+        h.state().state.toasts
+    );
+    assert!(h.query_by_label_contains("API_TOKEN: saved").is_none(), "nothing is shown as saved after a failed read");
+
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the credential re-read finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: not saved");
+    assert!(h.query_all_by_label_contains(message).next().is_none(), "the read error is gone after the successful retry");
+    assert!(h.query_all_by_label_contains(remediation).next().is_none(), "the remediation is gone after the successful retry");
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the read error toast is gone: {:?}", h.state().state.toasts);
+}
+
+/// A credentials worker failure uses the tools' error contract: a message and remediation on the
+/// card and toast, and it replaces the previous error toast. "Try again" then recovers.
+#[test]
+fn api_client_credentials_worker_failure_uses_the_tool_error_contract() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend =
+        Arc::new(ScriptedCredentials { fail_load_times: 1.into(), panic_load_times: 1.into(), ..ScriptedCredentials::new(Some("saved-token"), None) });
+    let store = ApiCredentialStore::with_backend(backend);
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the failing credential read finishes");
+    h.run_steps(3);
+    let old_message = "could not read the stored API credentials: The system keychain is locked.";
+    assert!(h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(old_message)), "the first read error is toasted");
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the panicking credential worker finishes as an error");
+    h.run_steps(3);
+    let message = "the API credentials task failed: Read the stored API credentials hit a bug and stopped safely. (test keychain worker panic)";
+    let remediation = "Try again. If it keeps failing, restart Craft Anything.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the worker failure shows a message");
+    assert!(h.query_all_by_label_contains(remediation).next().is_some(), "the worker failure shows a remediation");
+    assert!(h.query_all_by_label_contains("could not read the stored API credentials").next().is_none(), "the old read error is replaced on the card");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message) && text.contains(remediation)),
+        "the worker failure is toasted with its message and remediation: {:?}",
+        h.state().state.toasts
+    );
+    assert!(
+        !h.state().state.toasts.iter().any(|(text, _)| text.contains("The system keychain is locked.")),
+        "the previous error toast is removed: {:?}",
+        h.state().state.toasts
+    );
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the credential re-read finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: not saved");
+    assert!(h.query_all_by_label_contains(message).next().is_none(), "the worker error is gone after the successful retry");
+    assert!(h.query_all_by_label_contains(remediation).next().is_none(), "the remediation is gone after the successful retry");
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the worker error toast is gone: {:?}", h.state().state.toasts);
+}
+
+/// A Forget worker failure keeps the failed action: "Try again" runs Forget again, not a Check,
+/// and clears the worker error once the retry succeeds.
+#[test]
+fn api_client_credentials_forget_worker_failure_retries_the_forget() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { panic_forget_times: 1.into(), ..ScriptedCredentials::new(Some("saved-token"), Some("session=saved-cookie")) });
+    let store = ApiCredentialStore::with_backend(backend.clone());
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    h.get_by_label("Forget stored credentials").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the panicking forget worker finishes as an error");
+    h.run_steps(3);
+    let message = "the API credentials task failed: Forget the stored API credentials hit a bug and stopped safely. (test keychain worker panic)";
+    let remediation = "Try again. If it keeps failing, restart Craft Anything.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the worker failure shows a message");
+    assert!(h.query_all_by_label_contains(remediation).next().is_some(), "the worker failure shows a remediation");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message) && text.contains(remediation)),
+        "the forget worker failure is toasted with its remediation: {:?}",
+        h.state().state.toasts
+    );
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the retried forget job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: not saved");
+    h.get_by_label("API_COOKIE: not saved");
+    assert!(h.query_all_by_label_contains(message).next().is_none(), "the worker error is gone after the successful retry");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| !*err && text.contains("Forgot the stored API credentials.")),
+        "the retry reports success: {:?}",
+        h.state().state.toasts
+    );
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the worker error toast is gone: {:?}", h.state().state.toasts);
+    assert_eq!(backend.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None, "the retry forgot the token");
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None, "the retry forgot the cookie");
+}
+
+/// A Save worker failure keeps the failed action and typed fields: "Try again" runs Save again,
+/// stores both values, clears the fields and removes the worker error toast.
+#[test]
+fn api_client_credentials_save_worker_failure_retries_the_save() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use egui::accesskit::Role;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { panic_cookie_save_times: 1.into(), ..ScriptedCredentials::new(None, None) });
+    let store = ApiCredentialStore::with_backend(backend.clone());
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    api_client_enter_password(&mut h, "API_TOKEN", "typed-token-secret");
+    api_client_enter_password(&mut h, "API_COOKIE", "session=typed-cookie-secret");
+    h.get_by_label("Save in keychain").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Save in keychain").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the panicking save worker finishes as an error");
+    h.run_steps(3);
+    let message = "the API credentials task failed: Save the API credentials hit a bug and stopped safely. (test keychain worker panic)";
+    let remediation = "Try again. If it keeps failing, restart Craft Anything.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the worker failure shows a message");
+    assert!(h.query_all_by_label_contains(remediation).next().is_some(), "the worker failure shows a remediation");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message) && text.contains(remediation)),
+        "the save worker failure is toasted with its remediation: {:?}",
+        h.state().state.toasts
+    );
+    assert_eq!(backend.cookie_save_calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the failed save reached the cookie slot");
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None, "the panicking save stored no cookie");
+    let token_before = h.get_by_role_and_label(Role::PasswordInput, "API_TOKEN").value();
+    let cookie_before = h.get_by_role_and_label(Role::PasswordInput, "API_COOKIE").value();
+    assert!(token_before.as_deref().is_some_and(|value| !value.is_empty()), "the token field kept the typed value: {token_before:?}");
+    assert!(cookie_before.as_deref().is_some_and(|value| !value.is_empty()), "the cookie field kept the typed value: {cookie_before:?}");
+
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the retried save job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    assert!(h.query_all_by_label_contains(message).next().is_none(), "the worker error is gone after the successful retry");
+    assert!(h.query_all_by_label_contains(remediation).next().is_none(), "the remediation is gone after the successful retry");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| !*err && text.contains("Saved the API credentials in your system keychain.")),
+        "the retry reports success: {:?}",
+        h.state().state.toasts
+    );
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the worker error toast is gone: {:?}", h.state().state.toasts);
+    assert_eq!(backend.cookie_save_calls.load(std::sync::atomic::Ordering::SeqCst), 2, "the retry saved the cookie again");
+    assert_eq!(backend.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), Some("typed-token-secret"));
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), Some("session=typed-cookie-secret"));
+    let token_after = h.get_by_role_and_label(Role::PasswordInput, "API_TOKEN").value();
+    let cookie_after = h.get_by_role_and_label(Role::PasswordInput, "API_COOKIE").value();
+    assert!(token_after.as_deref().is_none_or(str::is_empty), "the token field is cleared after the retry: before={token_before:?} after={token_after:?}");
+    assert!(cookie_after.as_deref().is_none_or(str::is_empty), "the cookie field is cleared after the retry: before={cookie_before:?} after={cookie_after:?}");
+}
+
+/// A partial save (token stored, cookie refused) shows the tool's message, reflects the stored
+/// token and the missing cookie, and never shows a success toast.
+#[test]
+fn api_client_credentials_partial_save_uses_the_tool_message() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { fail_cookie_save_times: usize::MAX.into(), ..ScriptedCredentials::new(None, None) });
+    let store = ApiCredentialStore::with_backend(backend.clone());
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    api_client_enter_password(&mut h, "API_TOKEN", "typed-token-secret");
+    api_client_enter_password(&mut h, "API_COOKIE", "session=typed-cookie-secret");
+    h.get_by_label("Save in keychain").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Save in keychain").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the keychain save job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: not saved");
+    let message = "saved the API token, but could not save the API cookie: The system keychain is locked.";
+    let remediation = "Unlock your system keychain, then try again.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the tool's partial-save message is shown");
+    assert!(h.query_all_by_label_contains(remediation).next().is_some(), "the tool's remediation is shown");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message) && text.contains(remediation)),
+        "the partial save is toasted with its remediation: {:?}",
+        h.state().state.toasts
+    );
+    assert!(!h.state().state.toasts.iter().any(|(text, _)| text.contains("Saved the API credentials")), "no success toast: {:?}", h.state().state.toasts);
+    assert_eq!(backend.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), Some("typed-token-secret"));
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None);
+}
+
+/// After a partial save, "Try again" runs the save again; when the cookie is stored both fields
+/// are cleared and the success toast replaces the error.
+#[test]
+fn api_client_credentials_save_retry_clears_fields_after_cookie_is_saved() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use egui::accesskit::Role;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { fail_cookie_save_times: 1.into(), ..ScriptedCredentials::new(None, None) });
+    let store = ApiCredentialStore::with_backend(backend.clone());
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    api_client_enter_password(&mut h, "API_TOKEN", "typed-token-secret");
+    api_client_enter_password(&mut h, "API_COOKIE", "session=typed-cookie-secret");
+    h.get_by_label("Save in keychain").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Save in keychain").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the partial save job finishes");
+    h.run_steps(3);
+    let message = "saved the API token, but could not save the API cookie: The system keychain is locked.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the partial-save error is shown");
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: not saved");
+    assert_eq!(backend.cookie_save_calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the first save tried the cookie once");
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None);
+    let token_before = h.get_by_role_and_label(Role::PasswordInput, "API_TOKEN").value();
+    let cookie_before = h.get_by_role_and_label(Role::PasswordInput, "API_COOKIE").value();
+    assert!(token_before.as_deref().is_some_and(|value| !value.is_empty()), "the token field held the typed value: {token_before:?}");
+    assert!(cookie_before.as_deref().is_some_and(|value| !value.is_empty()), "the cookie field held the typed value: {cookie_before:?}");
+
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the retried save job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    assert!(h.query_all_by_label_contains(message).next().is_none(), "the old error is gone after the successful retry");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| !*err && text.contains("Saved the API credentials in your system keychain.")),
+        "the retry reports success: {:?}",
+        h.state().state.toasts
+    );
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the partial-save error toast is gone: {:?}", h.state().state.toasts);
+    assert_eq!(backend.cookie_save_calls.load(std::sync::atomic::Ordering::SeqCst), 2, "the retry saved the cookie again");
+    assert_eq!(backend.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), Some("typed-token-secret"));
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), Some("session=typed-cookie-secret"));
+    let token_after = h.get_by_role_and_label(Role::PasswordInput, "API_TOKEN").value();
+    let cookie_after = h.get_by_role_and_label(Role::PasswordInput, "API_COOKIE").value();
+    assert!(token_after.as_deref().is_none_or(str::is_empty), "the token field is cleared after the retry: before={token_before:?} after={token_after:?}");
+    assert!(cookie_after.as_deref().is_none_or(str::is_empty), "the cookie field is cleared after the retry: before={cookie_before:?} after={cookie_after:?}");
+}
+
+/// A failed forget shows the tool's message, keeps both saved statuses and leaves the values.
+#[test]
+fn api_client_credentials_forget_failure_uses_the_tool_message() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { fail_forget_times: 1.into(), ..ScriptedCredentials::new(Some("saved-token"), Some("session=saved-cookie")) });
+    let store = ApiCredentialStore::with_backend(backend.clone());
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    h.get_by_label("Forget stored credentials").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the keychain forget job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    let message = "could not forget the stored API credentials: The system keychain is locked.";
+    let remediation = "Unlock your system keychain, then try again.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the tool's forget message is shown");
+    assert!(h.query_all_by_label_contains(remediation).next().is_some(), "the tool's remediation is shown");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message) && text.contains(remediation)),
+        "the failed forget is toasted with its remediation: {:?}",
+        h.state().state.toasts
+    );
+    assert!(
+        !h.state().state.toasts.iter().any(|(text, _)| text.contains("Forgot the stored API credentials")),
+        "no success toast: {:?}",
+        h.state().state.toasts
+    );
+    assert_eq!(backend.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), Some("saved-token"));
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), Some("session=saved-cookie"));
+
+    // The same error row retries the failed forget, not a keychain read.
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the retried forget job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: not saved");
+    h.get_by_label("API_COOKIE: not saved");
+    assert!(h.query_all_by_label_contains(message).next().is_none(), "the old error is gone after the successful retry");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| !*err && text.contains("Forgot the stored API credentials.")),
+        "the retry reports success: {:?}",
+        h.state().state.toasts
+    );
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the failed forget toast is gone: {:?}", h.state().state.toasts);
+    assert_eq!(backend.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None);
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None);
+}
+
+/// When forget removes the entries but reading them back fails, the panel shows the tool's
+/// read-back message and keeps the saved statuses since emptiness was not confirmed.
+#[test]
+fn api_client_credentials_forget_reports_a_failed_read_back() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { fail_load_after_forget: true, ..ScriptedCredentials::new(Some("saved-token"), Some("session=saved-cookie")) });
+    let store = ApiCredentialStore::with_backend(backend.clone());
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the keychain forget job finishes");
+    h.run_steps(3);
+    let message = "the forget request succeeded, but the keychain could not be read to confirm it: The system keychain is locked.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the tool's read-back message is shown");
+    assert!(h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message)), "the read-back failure is toasted: {:?}", h.state().state.toasts);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    assert_eq!(backend.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None, "the forget removed the token");
+    assert_eq!(backend.cookie.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref(), None, "the forget removed the cookie");
+}
+
+/// When forget succeeds but the read-back still finds a credential, the panel shows the tool's
+/// message and keeps the saved status it read back.
+#[test]
+fn api_client_credentials_forget_reports_credentials_that_remain() {
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use std::sync::Arc;
+    let (_dir, export) = api_client_manifest_export();
+    let backend = Arc::new(ScriptedCredentials { keep_after_forget: true, ..ScriptedCredentials::new(Some("saved-token"), Some("session=saved-cookie")) });
+    let store = ApiCredentialStore::with_backend(backend.clone());
+    let mut h = harness(move || {
+        let mut a = demo::app_with_credentials(demo::engine(Mode::Experienced, true), store);
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the keychain forget job finishes");
+    h.run_steps(3);
+    let message = "the stored API credentials are still in the system keychain after forgetting them.";
+    assert!(h.query_all_by_label_contains(message).next().is_some(), "the tool's leftover message is shown");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(message)),
+        "the leftover credential is toasted: {:?}",
+        h.state().state.toasts
+    );
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+}
+
+/// A non-2xx answer is shown as an HTTP status card with its body, not as a tool failure.
+#[test]
+fn api_client_export_panel_shows_a_non_2xx_answer() {
+    use egui::accesskit::Role;
+    let (_dir, export) = api_client_real_export();
+    let (server, seen) = api_client_call_server();
+    let base = server.url();
+    let mut h = harness(move || {
+        let mut a = demo::app(demo::engine(Mode::Experienced, true));
+        demo::deep(&mut a);
+        api_client_workbench_app(a, export)
+    });
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(2);
+    h.get_by_label("Call get_api_notes_by_n").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Call get_api_notes_by_n").click_accesskit();
+    h.run_steps(2);
+    let enter = |h: &mut Harness<'static, CraftApp>, label: &str, text: &str| {
+        h.get_by_role_and_label(Role::TextInput, label).scroll_to_me();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::TextInput, label).focus();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::TextInput, label).type_text(text);
+        h.run_steps(1);
+    };
+    enter(&mut h, "Path parameter n", "missing");
+    enter(&mut h, "Base URL (optional)", &base);
+    h.get_by_label("Call this operation").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Call this operation").click_accesskit();
+    h.run_steps(2);
+    h.get_by_label("Allow once").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Allow once").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the live call job finishes");
+    h.run_steps(4);
+    let requests = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    assert_eq!(requests.last().map(|r| r.path.as_str()), Some("/api/notes/missing"));
+    h.get_by_label_contains("HTTP 404");
+    h.get_by_label_contains("not found");
+    assert!(h.query_by_label_contains("Success: HTTP 2xx").is_none(), "a 404 is not shown as success");
+    assert!(h.query_by_label_contains("The call failed").is_none(), "a 404 is an HTTP answer, not a tool failure");
+}

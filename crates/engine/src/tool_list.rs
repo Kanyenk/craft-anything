@@ -4,7 +4,7 @@
 use crate::registry::Registry;
 
 /// Tools must never drop below this. Raise it when tools are added; never lower it.
-pub const MIN_TOOLS: usize = 316;
+pub const MIN_TOOLS: usize = 321;
 
 /// The Markdown list written to `docs/tools.md`.
 pub fn report(registry: &Registry) -> String {

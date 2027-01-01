@@ -8,6 +8,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod activity_box;
+mod api_client_call;
+mod api_client_ui;
 pub mod approvals;
 pub mod builders;
 pub mod chat;
@@ -167,6 +169,27 @@ pub struct BackendSnapshot {
     missing_key: std::collections::BTreeSet<String>,
 }
 
+/// What an API credential keychain job did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CredentialAction {
+    #[default]
+    Check,
+    Save,
+    Forget,
+}
+
+/// The secret-free outcome of an API credential keychain job.
+#[derive(Debug, Clone)]
+pub struct CredentialDone {
+    pub action: CredentialAction,
+    /// `[token saved, cookie saved]`; an error means the keychain could not be read.
+    pub stored: Result<[bool; 2], ToolError>,
+    /// A save or forget error, never a credential value.
+    pub error: Option<ToolError>,
+    /// Slots this job saved: `[token, cookie]`.
+    pub saved: [bool; 2],
+}
+
 /// What a worker hands back to the UI thread.
 pub enum Done {
     Tool {
@@ -281,6 +304,11 @@ pub enum Done {
     },
     /// Which asset providers have a key set up (provider id → stored).
     AssetKeys(std::collections::BTreeMap<String, bool>),
+    /// An API credential keychain job finished.
+    ApiCredentials {
+        request: u64,
+        done: CredentialDone,
+    },
     /// Which API backends have a key saved in the app (backend name → stored; #1358), and the
     /// check that asked: a result from before a save or another check is stale.
     BackendKeys {
@@ -561,6 +589,11 @@ pub enum RendererSetAside {
 pub struct CraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) updates: updates::Updates,
+    /// A file dialog already attached to the main window, refreshed each frame from
+    /// [`eframe::Frame`]. `pick` runs without a frame, and rfd sends this parent to the XDG
+    /// desktop portal, which shows no dialog without one.
+    #[cfg(not(target_arch = "wasm32"))]
+    dialog_parent: rfd::AsyncFileDialog,
     pub engine: Arc<Engine>,
     pub hub: Arc<AiHub>,
     pub state: UiState,
@@ -604,6 +637,9 @@ pub struct CraftApp {
     pub picking_program_for: Option<String>,
     /// The pseudo-C result or results waiting for their folder from [`Pick::ExportPseudoC`].
     pending_pseudo_c_export: Option<pseudo_c_export::Pending>,
+    /// The API client export panel's call draft, consent, running job, last result and stored
+    /// credentials.
+    pub(crate) api_client: api_client_call::State,
     /// Claude Code folders being typed in Settings → AI, by AI, until they're saved.
     pub folder_inputs: std::collections::BTreeMap<String, String>,
     /// The backend the person chose to build with (Settings → AI), if any.
@@ -832,9 +868,13 @@ impl CraftApp {
             (session.settings.clone(), session.cargo())
         };
         i18n::set_language(&settings.language);
+        let credentials_store = craft_anything_platform::api_credentials::ApiCredentialStore::system();
+        engine.session().ext.insert(Arc::new(credentials_store.clone()));
         let mut app = CraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             updates: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            dialog_parent: rfd::AsyncFileDialog::new(),
             engine,
             hub,
             state: UiState::default(),
@@ -861,6 +901,7 @@ impl CraftApp {
             model_save_jobs: Default::default(),
             picking_program_for: None,
             pending_pseudo_c_export: None,
+            api_client: api_client_call::State::with_store(credentials_store),
             folder_inputs: Default::default(),
             builder: None,
             extractor: None,
@@ -1124,6 +1165,16 @@ impl CraftApp {
         // The oldest confirmations go first when there are too many; errors are kept longest.
         while self.state.toasts.len() > KEPT {
             let i = self.state.toasts.iter().position(|(_, e)| !e).unwrap_or(0);
+            self.state.toasts.remove(i);
+            if i < self.toast_at.len() {
+                self.toast_at.remove(i);
+            }
+        }
+    }
+
+    /// Remove a shown message, such as a stale error once its retry succeeds.
+    pub(crate) fn remove_toast(&mut self, text: &str, error: bool) {
+        if let Some(i) = self.state.toasts.iter().position(|(shown, is_error)| *is_error == error && shown == text) {
             self.state.toasts.remove(i);
             if i < self.toast_at.len() {
                 self.toast_at.remove(i);
@@ -1593,6 +1644,14 @@ impl CraftApp {
             }
             ("project_open_folder", Err(e)) => self.toast(format!("{} {}", tr("Couldn't open the folder."), e.message), true),
             (craft_anything_engine::tools::pseudo_c_export::PSEUDOCODE_EXPORT_TOOL, r) => pseudo_c_export::written(self, params, r),
+            ("web_api_client_call", r) => {
+                if matches!(&r, Err(e) if clean_room::is_refusal(e)) {
+                    api_client_call::call_clear(self, job);
+                    self.state.modal = Some(state::Modal::DeepMode);
+                } else {
+                    api_client_call::call_done(self, job, params, r);
+                }
+            }
             (
                 "game_archives_list"
                 | "game_pak_list"
@@ -1684,8 +1743,10 @@ impl CraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         let export_dir = self.settings.pseudo_c_dir.clone().filter(|p| p.is_dir());
         #[cfg(not(target_arch = "wasm32"))]
+        let dialog_parent = self.dialog_parent.clone();
+        #[cfg(not(target_arch = "wasm32"))]
         self.jobs.spawn("Choose a file", false, move |_| {
-            let d = rfd::AsyncFileDialog::new();
+            let d = dialog_parent.clone();
             if matches!(pick, Pick::Pictures | Pick::Attach) {
                 const PICTURES: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
                 let d = if pick == Pick::Pictures {
@@ -2306,6 +2367,9 @@ impl CraftApp {
         let done = match done.result {
             Ok(d) => d,
             Err(e) => {
+                if api_client_call::credentials_failed(self, job, &e) {
+                    return;
+                }
                 self.log(true, e.clone());
                 // A role choice that couldn't be saved keeps a waiting Start from building
                 // with the old one; choices made since are still saved.
@@ -2423,6 +2487,7 @@ impl CraftApp {
                 }
             }
             Done::Acted { tool, params, result } => self.acted(job, tool, &params, result),
+            Done::ApiCredentials { request, done } => api_client_call::credentials_done(self, request, done),
             Done::Opened { path, result, detach_workspace } => match result {
                 Ok(v) => {
                     // Another target: a new conversation, so answers about two things don't mix. The
@@ -3197,7 +3262,12 @@ impl eframe::App for CraftApp {
         self.background_done = true;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Keep the picker's parent window current: the XDG portal shows no dialog without one.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.dialog_parent = rfd::AsyncFileDialog::new().set_parent(&*frame);
+        }
         // This frame is being built, so the ones before it have been shown.
         if let Some(f) = self.first_frames.as_mut() {
             f.drawn += 1;

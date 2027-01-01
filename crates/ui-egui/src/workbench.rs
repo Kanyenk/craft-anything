@@ -715,7 +715,7 @@ fn render_result(ui: &mut Ui, v: &Value, tab: CenterTab) {
 }
 
 /// Monospace code with line numbers and light keyword colouring.
-fn code_view(ui: &mut Ui, code: &str, t: &Tokens) {
+pub(crate) fn code_view(ui: &mut Ui, code: &str, t: &Tokens) {
     let lines: Vec<&str> = code.lines().collect();
     let row_h = 18.0;
     egui::Frame::new().fill(t.code_bg).corner_radius(t.r()).inner_margin(theme::pad::TIGHT).show(ui, |ui| {
@@ -736,16 +736,149 @@ fn code_view(ui: &mut Ui, code: &str, t: &Tokens) {
 }
 
 const KEYWORDS: &[&str] = &[
-    "if", "else", "while", "for", "return", "do", "switch", "case", "break", "goto", "int", "void", "char", "long", "unsigned", "struct", "const", "function",
-    "var", "let", "call", "jmp", "ret", "push", "pop", "mov",
+    // C, pseudo-C and assembly
+    "if",
+    "else",
+    "while",
+    "for",
+    "return",
+    "do",
+    "switch",
+    "case",
+    "break",
+    "goto",
+    "int",
+    "void",
+    "char",
+    "long",
+    "unsigned",
+    "struct",
+    "const",
+    "function",
+    "var",
+    "let",
+    "call",
+    "jmp",
+    "ret",
+    "push",
+    "pop",
+    "mov",
+    // Python
+    "def",
+    "class",
+    "import",
+    "from",
+    "as",
+    "pass",
+    "raise",
+    "except",
+    "try",
+    "finally",
+    "with",
+    "lambda",
+    "yield",
+    "async",
+    "await",
+    "None",
+    "True",
+    "False",
+    "and",
+    "or",
+    "not",
+    "in",
+    "is",
+    "elif",
+    "self",
+    "del",
+    "global",
+    "nonlocal",
+    "assert",
+    "continue",
+    // TypeScript
+    "export",
+    "interface",
+    "type",
+    "extends",
+    "implements",
+    "private",
+    "public",
+    "protected",
+    "readonly",
+    "static",
+    "new",
+    "this",
+    "super",
+    "throw",
+    "catch",
+    "typeof",
+    "instanceof",
+    "enum",
+    "namespace",
+    "declare",
+    "unknown",
+    "string",
+    "number",
+    "boolean",
+    "any",
+    "null",
+    "undefined",
+    "true",
+    "false",
 ];
+
+/// When a comment starts on this line, outside of a quoted string: `//` (C, TypeScript),
+/// `#` after start or space (Python), `/*` block comments, and `;` in assembly-like lines.
+fn comment_start(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '#' if line[..i].chars().next_back().is_none_or(char::is_whitespace) => return Some(i),
+            '/' if matches!(bytes.get(i + 1), Some(b'/' | b'*')) => return Some(i),
+            ';' if semicolon_starts_comment(line, i) => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `;` starts a comment only on assembly-like lines: the line is not a statement ending in `;`,
+/// holds no C-like punctuation before it, and has no `//` or `/*` comment after it (`return x; //
+/// done` starts its comment at `//`, not at the statement's `;`).
+fn semicolon_starts_comment(line: &str, at: usize) -> bool {
+    if line.trim_end().ends_with(';') {
+        return false;
+    }
+    if line[..at].contains(['(', ')', '{', '}', '[', ']', '=', '"', '\'']) {
+        return false;
+    }
+    let after = &line[at + 1..];
+    !after.contains("//") && !after.contains("/*")
+}
 
 fn highlight(line: &str, t: &Tokens) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     let font = theme::mono(theme::CODE);
-    let comment = line.find("//").or_else(|| line.find(';').filter(|_| !line.trim_end().ends_with(';')));
-    let (code, rest) = match comment {
-        Some(i) => (line.get(..i).unwrap_or(line), line.get(i..).unwrap_or("")),
+    let trimmed = line.trim_start();
+    // Whole-line comments: block comment lines, `//`, `#` and doc continuation stars.
+    if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+        job.append(line, 0.0, egui::TextFormat { font_id: font, color: t.text_faint, italics: true, ..Default::default() });
+        return job;
+    }
+    let (code, rest) = match comment_start(line) {
+        Some(i) => (&line[..i], &line[i..]),
         None => (line, ""),
     };
     let mut word = String::new();
@@ -763,27 +896,34 @@ fn highlight(line: &str, t: &Tokens) -> egui::text::LayoutJob {
         job.append(word, 0.0, egui::TextFormat { font_id: font.clone(), color: col, ..Default::default() });
         word.clear();
     };
-    let mut in_str = false;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
     let mut s = String::new();
     for c in code.chars() {
-        if in_str {
+        if let Some(q) = quote {
             s.push(c);
-            if c == '"' {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
                 job.append(&s, 0.0, egui::TextFormat { font_id: font.clone(), color: theme::BEST_GUESS, ..Default::default() });
                 s.clear();
-                in_str = false;
+                quote = None;
             }
             continue;
         }
-        if c == '"' {
-            flush(&mut job, &mut word);
-            in_str = true;
-            s.push(c);
-        } else if c.is_alphanumeric() || c == '_' {
-            word.push(c);
-        } else {
-            flush(&mut job, &mut word);
-            job.append(&c.to_string(), 0.0, egui::TextFormat { font_id: font.clone(), color: t.text_dim, ..Default::default() });
+        match c {
+            '"' | '\'' | '`' => {
+                flush(&mut job, &mut word);
+                quote = Some(c);
+                s.push(c);
+            }
+            c if c.is_alphanumeric() || c == '_' => word.push(c),
+            _ => {
+                flush(&mut job, &mut word);
+                job.append(&c.to_string(), 0.0, egui::TextFormat { font_id: font.clone(), color: t.text_dim, ..Default::default() });
+            }
         }
     }
     flush(&mut job, &mut word);
@@ -791,7 +931,7 @@ fn highlight(line: &str, t: &Tokens) -> egui::text::LayoutJob {
         job.append(&s, 0.0, egui::TextFormat { font_id: font.clone(), color: theme::BEST_GUESS, ..Default::default() });
     }
     if !rest.is_empty() {
-        job.append(rest, 0.0, egui::TextFormat { font_id: font.clone(), color: t.text_faint, italics: true, ..Default::default() });
+        job.append(rest, 0.0, egui::TextFormat { font_id: font, color: t.text_faint, italics: true, ..Default::default() });
     }
     job
 }
@@ -921,7 +1061,11 @@ fn evidence_view(app: &mut CraftApp, ui: &mut Ui, e: &craft_anything_engine::evi
     let export = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let export = evidence_ui::proof_card(ui, e, true, false);
         ui.add_space(theme::space::MD);
-        if let Some(code) = code_text(&e.result) {
+        if crate::api_client_ui::is_export(e) {
+            crate::api_client_ui::panel(app, ui, e);
+        } else if crate::api_client_call::is_call(e) {
+            crate::api_client_call::call_evidence(ui, e);
+        } else if let Some(code) = code_text(&e.result) {
             code_view(ui, code, t);
         } else {
             json_tree(ui, "result", &e.result, 0);
@@ -1390,5 +1534,69 @@ mod tests {
         for l in ["", "\"unterminated", "if (x) { return 0x10; } // done", "mov eax, 1 ; comment", "日本語 \"文字\""] {
             let _ = highlight(l, &t);
         }
+    }
+
+    /// `#`, `//`, `/*` and assembly `;` comments start outside quoted strings; `#`, `//` and `;`
+    /// inside a string are text, and `;` ending code is a statement terminator, not a comment.
+    #[test]
+    fn comments_are_found_outside_strings_only() {
+        fn start(line: &str) -> Option<&str> {
+            comment_start(line).map(|i| &line[i..])
+        }
+        assert_eq!(start("x = 1  # note"), Some("# note"));
+        assert_eq!(start("if x:  # note"), Some("# note"));
+        assert_eq!(start("const a = 1; // done"), Some("// done"));
+        assert_eq!(start("let x = 1; /* block */"), Some("/* block */"));
+        assert_eq!(start("mov eax, 1 ; set value"), Some("; set value"));
+        assert_eq!(start("return x; // done"), Some("// done"), "the comment starts at //, not at the statement's ;");
+        assert_eq!(start("int x; /* note */"), Some("/* note */"));
+        assert_eq!(start("s = \"a # b // c ; d\""), None);
+        assert_eq!(start("s = 'a # b /* c */'"), None);
+        assert_eq!(start("url = \"https://x.test/a//b\""), None);
+        assert_eq!(start("const t = `x // y # z`;"), None);
+        assert_eq!(start("s = \"escaped \\\" quote // still string\" # done"), Some("# done"));
+        assert_eq!(start("return x;"), None, "; ends a statement, so it is not a comment");
+        assert_eq!(start("let x = 1;"), None);
+        assert_eq!(start("call foo;"), None);
+        assert_eq!(start("obj.#private"), None);
+    }
+
+    fn format_at<'a>(job: &'a egui::text::LayoutJob, needle: &str) -> &'a egui::TextFormat {
+        let start = job.text.find(needle).unwrap_or_else(|| panic!("{needle:?} not in {:?}", job.text));
+        let end = start + needle.len();
+        job.sections
+            .iter()
+            .find(|section| section.byte_range.start <= egui::text::ByteIndex(start) && section.byte_range.end >= egui::text::ByteIndex(end))
+            .map(|section| &section.format)
+            .unwrap_or_else(|| panic!("no section covers {needle:?} in {:?}", job.text))
+    }
+
+    #[test]
+    fn highlight_colours_comment_starts_and_quoted_strings() {
+        let t = Tokens::for_kind(crate::theme::ThemeKind::Studio);
+        for line in ["# whole line", "  // whole line", "/* whole line */"] {
+            let job = highlight(line, &t);
+            let fmt = format_at(&job, line.trim_start());
+            assert!(fmt.italics && fmt.color == t.text_faint, "{line:?} is a faint italic comment");
+        }
+        let job = highlight("msg = \"a\\\"b\"  # tail", &t);
+        assert_eq!(format_at(&job, "\"a\\\"b\"").color, theme::BEST_GUESS, "a string with an escaped quote stays a string");
+        let tail = format_at(&job, "# tail");
+        assert!(tail.italics && tail.color == t.text_faint, "the trailing # comment is faint italic");
+        let job = highlight("const c = `a // b`; // done", &t);
+        assert_eq!(format_at(&job, "`a // b`").color, theme::BEST_GUESS, "// inside a template string is text");
+        let done = format_at(&job, "// done");
+        assert!(done.italics && done.color == t.text_faint, "the real comment follows the string");
+        let job = highlight("x = 'single # not comment' /* block */", &t);
+        assert_eq!(format_at(&job, "'single # not comment'").color, theme::BEST_GUESS);
+        let block = format_at(&job, "/* block */");
+        assert!(block.italics && block.color == t.text_faint);
+        let job = highlight("return x;", &t);
+        assert_eq!(format_at(&job, "return").color, t.accent_ink, "a keyword keeps its colour");
+        let semi = format_at(&job, ";");
+        assert!(!semi.italics && semi.color == t.text_dim, "; in a code line is punctuation, not a comment");
+        let job = highlight("mov eax, 1 ; set value", &t);
+        let asm = format_at(&job, "; set value");
+        assert!(asm.italics && asm.color == t.text_faint, "assembly ; still starts a comment");
     }
 }

@@ -358,7 +358,9 @@ impl Engine {
         match journal_at {
             JournalAt::Live => self.journal("tool_call", entry),
             // Written without the session: the call may have been stopped while another tool holds it.
-            JournalAt::Project(Some(root)) => journal::append(&root, "tool_call", entry),
+            JournalAt::Project(Some(root)) => {
+                journal::append(&root, "tool_call", entry);
+            }
             JournalAt::Project(None) => {}
         }
         result
