@@ -41,6 +41,8 @@ pub const TOOLS: &[&str] = &[
     "core_readiness_show",
     "core_readiness_force",
     "core_readiness_unforce",
+    "core_spec_web_record",
+    "core_spec_web_replay",
     "core_journal_read",
     "core_report_save",
     "core_report_write",

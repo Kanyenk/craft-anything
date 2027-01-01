@@ -1,5 +1,5 @@
-//! Spec checks beyond the build manifest: a FunctionMatch comparison of two builds. They are
-//! stored in `<project>/spec-checks.json`, each
+//! Spec checks beyond the build manifest: a FunctionMatch comparison of two builds, and a web
+//! scenario replayed from a recording. They are stored in `<project>/spec-checks.json`, each
 //! linked to the rules it verifies. A rule's verification status is `verified` when a linked
 //! check passed, `gap` when one failed or the rule is only an assumption, and `untested` when it
 //! is proved but no check is linked. The latest linked check of each kind is cited on the rule
@@ -23,12 +23,14 @@ const SPEC_CHECKS_KEEP: usize = 200;
 #[serde(rename_all = "snake_case")]
 pub enum SpecCheckKind {
     FunctionMatch,
+    WebReplay,
 }
 
 impl SpecCheckKind {
     pub fn as_str(self) -> &'static str {
         match self {
             SpecCheckKind::FunctionMatch => "function_match",
+            SpecCheckKind::WebReplay => "web_replay",
         }
     }
 }

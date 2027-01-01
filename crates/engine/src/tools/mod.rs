@@ -135,6 +135,7 @@ pub mod rizin_session_tools;
 pub fn all() -> Vec<crate::ToolSpec> {
     let mut v = Vec::new();
     v.extend(session_tools::specs());
+    v.extend(spec_verify_tools::specs());
     v.extend(evidence_groups::specs());
     v.extend(artifact_tools::specs());
     v.extend(js_tools::specs());

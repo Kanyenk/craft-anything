@@ -23,7 +23,7 @@ place to add yours. Follow `AGENTS.md` (never crash, layers, external programs t
 ## Plugins: external MCP servers
 
 Any MCP server, local (stdio) or remote (Streamable HTTP), can add tools without changing code.
-Add it in Settings → Plugins, with `plugins_add` (`craft-anything-cli plugins-add --id notes
+Add it in Settings â†’ Plugins, with `plugins_add` (`craft-anything-cli plugins-add --id notes
 --command notes-mcp --args '["--stdio"]'`), or list it in `config.toml`. A plugin added through the tool
 or the app always asks before each call; `plugins_remove` takes one away.
 
@@ -40,7 +40,7 @@ consent = true          # ask before each call (the default): it runs someone el
 [[plugins.mcp]]
 id = "docs"             # a remote server: url instead of command
 url = "https://mcp.example.com/mcp"   # https, or http:// to this computer
-headers = { Authorization = "Bearer …" }
+headers = { Authorization = "Bearer â€¦" }
 ```
 
 Then `craft-anything-cli plugins-refresh --allow-run` starts it once and caches its tool list; from
@@ -142,13 +142,48 @@ programs, so Clean room refuses it. It lives in
 `crates/engine/src/tools/spec_verify_tools.rs` and reuses the program loading and analysis of
 `program_facts_tools` (`analyse_side`, `MAX_PROGRAM`, `DEFAULT_MATCH_BYTES`).
 
+### Web replay verification
+
+`core_spec_web_record` turns a successful `web_walkthrough_record` run on the original site (run
+with `screenshot_each_step` and per-step DOM or accessibility capture) into `web-replay.json`
+plus the original's screenshots under `web-replay/`. Each given action must match the original
+run's recorded `action_params` (kind and fields; a mismatch or a missing action description is
+refused with the step number), and the recording keeps the evidence's scrubbed parameters, so
+declared secrets stay redacted in `web-replay.json` and in replay reports.
+`core_spec_web_replay` compares that recording with a `web_walkthrough_record` run of the same
+actions on the rebuilt site. The browser is driven by `web_walkthrough_record` in both runs (it
+needs consent and Deep mode); `core_spec_web_replay` only compares evidence, so it needs no
+browser and Clean room allows it. Run both walkthroughs in fresh browser profiles; a click waits
+up to half a second for a navigation to start and, when one starts, waits for the page to load
+before its capture. A `goto` on the rebuilt side may use the rebuilt origin: its URL compares by
+path and query. Every step checks its action's kind and parameters (`action_params` in the
+walkthrough evidence; a changed kind, changed parameters or a rebuilt run that carries no
+parameters is a gap), its screenshot pixel by pixel (a changed screen reports the differing
+pixels, fraction and bounding box), its visible text lines, its URL path and query and the step
+status; an extra rebuilt step, a missing step, an aborted rebuilt run or a changed browser
+environment is also a gap. A value the rebuilt run redacted (a declared secret) matches any
+recorded value. A failed replay (extra or missing step, aborted run, changed environment,
+missing screenshot) never reports a score of 100%. The full report is saved once, in
+`web-replay-report.json`.
+
+The check is stored in `<project>/spec-checks.json` and takes `rule_ids` to link the rules it
+verifies. For each rule and kind, the latest linked check counts (so a rerun after a fix replaces
+an earlier failure). A web replay row there keeps only the scenario, tolerance, counts and a
+pointer to `web-replay-report.json`, not a second copy of the report. `claims.json` and
+`spec.md` give every rule a `verification` status: `verified` (a linked check passed), `gap` (a
+linked check failed, or the rule is only an assumption), or `untested` (proved, no linked check
+yet), with its evidence origins (`ca` or `unavailable`), and cite the latest linked spec check
+(`spec_checks`: id, kind, passed, score, summary, at). `spec.md` lists each linked check with
+its result and score. The web replay tools touch only project files and recorded evidence, so
+Clean room allows them. They live in `crates/engine/src/tools/spec_verify_tools.rs`.
+
 ## Plugins: WASM components
 
 A build with `--features wasm-plugins` (it compiles wasmtime, so it's off by default) also loads
 WASM components. A component exports `craft-anything:plugin/tools` from
 [`crates/engines/wit/plugin.wit`](../crates/engines/wit/plugin.wit): `describe` returns its tools
 (name, title, description, input schema) as JSON, and `call(name, input)` answers
-`{"ok": …}` or `{"error": "…"}`. List it in `config.toml`:
+`{"ok": â€¦}` or `{"error": "â€¦"}`. List it in `config.toml`:
 
 ```toml
 [[plugins.wasm]]
@@ -177,7 +212,7 @@ a plugin exports the interfaces at the version it was built against
 
 - **Compatible means the same major version, and while it's 0.x the same minor too** (0.1.0 and
   0.1.7 work together; 0.2.0 doesn't). Craft Anything loads a compatible plugin whatever its patch
-  version, and refuses an incompatible one by name ("exports … for API 0.2.0; this Craft Anything
+  version, and refuses an incompatible one by name ("exports â€¦ for API 0.2.0; this Craft Anything
   speaks 0.1.0") instead of silently skipping it.
 - **A patch version only adds optional JSON fields**: in what a plugin returns (Craft Anything
   ignores fields it doesn't know) and in what it's given (plugins must ignore unknown fields too).
@@ -194,21 +229,21 @@ serves its tools, telling them apart by `ctx.tool`.
 ```text
 crates/
   evidence   L0  Evidence records, canonical ids, confidence, unknowns, ToolError (the error contract)
-  formats    L0  Standalone parsers (no workspace deps, no I/O): ELF/PE/Mach-O/WASM/DEX/APK/ASAR/plist/.NET/Go/…
+  formats    L0  Standalone parsers (no workspace deps, no I/O): ELF/PE/Mach-O/WASM/DEX/APK/ASAR/plist/.NET/Go/â€¦
   disasm     L1  Our own native engine (Clean room): decode, functions, CFG, xrefs, call graph, pseudo-C
   js         L1  JavaScript/Electron/web bundles: parse, module graph, IPC, source maps, unbundling
   analysis   L2  Analyzers producing evidence (triage, dossiers, trace, compare, app graph, rebuild ledger)
   platform   L2  Native services: owned processes, PTY capture, sandbox, engine store, atomic files
-  engines    L3  Optional external engines: Ghidra bridge (Deep mode), adb, CDP, Frida, JADX, Apktool…
+  engines    L3  Optional external engines: Ghidra bridge (Deep mode), adb, CDP, Frida, JADX, Apktoolâ€¦
   engine     L4  Session, projects (.cany), workspaces (what the person is making), the inbox
                  (questions/approvals), ToolSpec registry, settings, consent, the tool list
   ai         L5  AI backends (Anthropic, OpenAI, OpenRouter, local, agent CLIs, SSH) + agent loop + crews,
-                 and the rebuild workflow (study → build → check → refine)
+                 and the rebuild workflow (study â†’ build â†’ check â†’ refine)
   mcp        L5  MCP server: progressive toolsets, resources, prompts
   setup      L5  Connect to coding-agent apps; doctor; uninstall
   ui-egui    L6  The egui interface (Beginner + Experienced). The only crate that may use egui/eframe/winit/rfd.
   testkit        Test helpers and synthetic sample builders
-apps/  craft-anything (desktop) · craft-anything-cli (CLI + `mcp`) · craft-anything-web (browser viewer)
+apps/  craft-anything (desktop) Â· craft-anything-cli (CLI + `mcp`) Â· craft-anything-web (browser viewer)
 xtask/ cargo xtask layers | fmt [--check] | tools [--check] | wasm | secrets [--history] | ci | version [set X.Y.Z]
 ```
 

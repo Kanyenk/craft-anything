@@ -121,12 +121,12 @@ pub struct ClaimCheck {
     pub note: Option<String>,
 }
 
-/// One spec check (FunctionMatch) linked to a rule: the latest check of its kind.
+/// One spec check (FunctionMatch or web replay) linked to a rule: the latest check of its kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClaimSpecCheck {
     /// The check id in `spec-checks.json` (`sc_N`).
     pub id: String,
-    /// `function_match`.
+    /// `function_match` or `web_replay`.
     pub kind: String,
     pub passed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -172,7 +172,7 @@ pub struct Claim {
     pub limitations: Vec<String>,
     /// The build check linked to the rule, when one exists.
     pub check: Option<ClaimCheck>,
-    /// The latest linked spec check (FunctionMatch), when one exists.
+    /// The latest linked spec check of each kind (FunctionMatch, web replay), when one exists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spec_checks: Vec<ClaimSpecCheck>,
     /// Whether a linked check verified the rule, found a gap, or no check exists yet.
@@ -522,7 +522,7 @@ pub fn render_spec(doc: &ClaimsDoc) -> String {
     );
     let _ = writeln!(
         s,
-        "A rule is proved only when its finding is observed or derived, every cited evidence record is available, and at least one proof is observed or derived. Missing evidence or an inferred finding leaves the rule as an assumption. REA proofs keep their original id and provider; their Craft Anything confidence is capped at derived. Its verification is `verified` when a linked check passed (`core_spec_rule_check` or `core_spec_function_match`), `gap` when one failed or the rule is only an assumption, and `untested` when it is proved without a linked check.\n"
+        "A rule is proved only when its finding is observed or derived, every cited evidence record is available, and at least one proof is observed or derived. Missing evidence or an inferred finding leaves the rule as an assumption. REA proofs keep their original id and provider; their Craft Anything confidence is capped at derived. Its verification is `verified` when a linked check passed (`core_spec_rule_check`, `core_spec_function_match` or `core_spec_web_replay`), `gap` when one failed or the rule is only an assumption, and `untested` when it is proved without a linked check.\n"
     );
     let _ = writeln!(s, "## Rules\n");
     if doc.claims.is_empty() {

@@ -121,7 +121,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec(
             "web_walkthrough_record",
             "Run a scripted web session",
-            "Run a scripted browser session (goto/click/fill/press/select/wait; elements by CSS selector, test_id, or role and accessible name; optional step_id per step) over CDP, attaching to a loopback endpoint or launching a located Chromium. A fixed environment (viewport, locale, time zone, colour scheme, reduced motion, service workers; 1280x720, en-US, UTC, light by default) makes runs repeatable. Captures per-step network request outlines and optional screenshots; keep_bodies can also keep request/response bodies and header values (off by default, credentials and declared secrets redacted). storage can start the run with cookies and local/session storage (values treated as secrets). capture records screenshot, DOM, accessibility tree, history and storage key names after each step and/or at the end. capture.events records console, page errors, WebSockets, frames, workers, popups and (blocked) downloads, each tagged with its step. Executes page interactions and accesses the network, so it needs your approval; declared secrets are redacted in every encoding and bodies are reduced to outlines.",
+            "Run a scripted browser session (goto/click/fill/press/select/wait; elements by CSS selector, test_id, or role and accessible name; optional step_id per step) over CDP, attaching to a loopback endpoint or launching a located Chromium. A fixed environment (viewport, locale, time zone, colour scheme, reduced motion, service workers; 1280x720, en-US, UTC, light by default) keeps runs comparable; browser history and pointer hover are outside it, so use a fresh browser profile for each run. A click waits up to half a second to see whether it starts a navigation; when one starts, the step waits for the page to load (or a same-document change to end) before its URL, screenshot and captures are taken. Each step's evidence records its action's parameters (declared secrets redacted). Captures per-step network request outlines and optional screenshots; keep_bodies can also keep request/response bodies and header values (off by default, credentials and declared secrets redacted). storage can start the run with cookies and local/session storage (values treated as secrets). capture records screenshot, DOM, accessibility tree, history and storage key names after each step and/or at the end. capture.events records console, page errors, WebSockets, frames, workers, popups and (blocked) downloads, each tagged with its step. Executes page interactions and accesses the network, so it needs your approval; declared secrets are redacted in every encoding and bodies are reduced to outlines.",
             "Drive a website through a few steps and record what it does, with your permission.",
             Toolset::Browser,
             Effects::EVIDENCE
@@ -2334,6 +2334,9 @@ fn web_walkthrough_record(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput
     let declared: Vec<String> = p.hidden_values.iter().chain(p.storage.values()).cloned().collect();
     let mut secrets = Secrets::new(&declared);
     let _ = client.call("Page.enable", json!({}), None, &dl);
+    // The main frame's id lets click navigation waits ignore iframes loading on their own.
+    let main_frame_id =
+        client.call("Page.getFrameTree", json!({}), None, &dl).ok().and_then(|r| r.pointer("/frameTree/frame/id").and_then(Value::as_str).map(str::to_string));
     let _ = client.call("DOM.enable", json!({}), None, &dl);
     let _ = client.call("Runtime.enable", json!({}), None, &dl);
     if p.capture_network {
@@ -2364,16 +2367,7 @@ fn web_walkthrough_record(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput
     // Every event of the run, with the step it arrived in (None before the first step).
     let mut events: Vec<(Option<usize>, cdp::CdpEvent)> = Vec::new();
     let mut events_dropped = 0u64;
-    let mut keep = |client: &mut CdpClient, step: Option<usize>, events: &mut Vec<(Option<usize>, cdp::CdpEvent)>| {
-        for ev in client.take_events() {
-            if events.len() < MAX_WALKTHROUGH_EVENTS {
-                events.push((step, ev));
-            } else {
-                events_dropped += 1;
-            }
-        }
-    };
-    keep(&mut client, None, &mut events);
+    keep_events(&mut events, &mut events_dropped, None, client.take_events());
 
     let mut steps: Vec<Value> = Vec::new();
     let mut aborted: Option<String> = None;
@@ -2384,8 +2378,16 @@ fn web_walkthrough_record(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput
         }
         ctx.report(Some(i as f32 / p.actions.len() as f32), format!("walkthrough step {}", i + 1));
         let step_dl = Deadline::new(Duration::from_millis(p.action_timeout_ms.clamp(1, 120_000)), ctx.cancel.clone());
-        let outcome = run_action(&mut client, action, &mut secrets, &step_dl);
-        let mut step = json!({"index": i, "step_id": step_id.as_deref().map(|id| secrets.text(id)), "action": action_name(action), "status": if outcome.is_ok() { "ok" } else { "error" }});
+        let mut step_events: Vec<cdp::CdpEvent> = Vec::new();
+        let outcome = run_action(&mut client, action, &mut secrets, main_frame_id.as_deref(), &step_dl, &mut step_events);
+        let params = secrets.scrub(&action_params(action));
+        let mut step = json!({
+            "index": i,
+            "step_id": step_id.as_deref().map(|id| secrets.text(id)),
+            "action": action_name(action),
+            "action_params": params,
+            "status": if outcome.is_ok() { "ok" } else { "error" }
+        });
         if let Err(e) = &outcome {
             step["error"] = json!(e.message);
         }
@@ -2408,7 +2410,8 @@ fn web_walkthrough_record(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput
             step["artifacts"] = capture_artifacts(&mut client, &p.capture.after_each_step, 256 * 1024, &mut secrets, &step_dl);
         }
         steps.push(step);
-        keep(&mut client, Some(i), &mut events);
+        keep_events(&mut events, &mut events_dropped, Some(i), step_events);
+        keep_events(&mut events, &mut events_dropped, Some(i), client.take_events());
         if outcome.is_err() {
             aborted = Some(format!("step {} failed", i + 1));
             break;
@@ -2417,7 +2420,7 @@ fn web_walkthrough_record(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput
 
     let final_artifacts =
         if p.capture.at_end.is_empty() { Value::Null } else { capture_artifacts(&mut client, &p.capture.at_end, 1024 * 1024, &mut secrets, &dl) };
-    keep(&mut client, steps.len().checked_sub(1), &mut events);
+    keep_events(&mut events, &mut events_dropped, steps.len().checked_sub(1), client.take_events());
     let all: Vec<cdp::CdpEvent> = events.iter().map(|(_, e)| e.clone()).collect();
     let mut dialogs = web_common::dialogs_from(&all);
     web_common::redact_dialogs(&mut dialogs, &mut secrets);
@@ -2509,7 +2512,74 @@ fn action_name(a: &WalkthroughAction) -> &'static str {
     }
 }
 
-fn run_action(client: &mut CdpClient, action: &WalkthroughAction, secrets: &mut Secrets, dl: &Deadline) -> Result<(), ToolError> {
+/// The fields an action acts on, as the walkthrough evidence reports them so a later replay can
+/// check the rebuilt run used the same script. The caller redacts declared secrets; a `goto` URL
+/// drops any userinfo.
+fn action_params(a: &WalkthroughAction) -> Value {
+    let mut m = serde_json::Map::new();
+    match a {
+        WalkthroughAction::Goto { url, wait_ms } => {
+            m.insert("kind".into(), json!("goto"));
+            m.insert("url".into(), json!(web_common::sanitize_url(url)));
+            if let Some(ms) = wait_ms {
+                m.insert("wait_ms".into(), json!(ms));
+            }
+        }
+        WalkthroughAction::Click { at } => {
+            m.insert("kind".into(), json!("click"));
+            put_locator(&mut m, at);
+        }
+        WalkthroughAction::Fill { at, value } => {
+            m.insert("kind".into(), json!("fill"));
+            put_locator(&mut m, at);
+            m.insert("value".into(), json!(value));
+        }
+        WalkthroughAction::Press { at, key } => {
+            m.insert("kind".into(), json!("press"));
+            put_locator(&mut m, at);
+            m.insert("key".into(), json!(key));
+        }
+        WalkthroughAction::Select { at, value } => {
+            m.insert("kind".into(), json!("select"));
+            put_locator(&mut m, at);
+            m.insert("value".into(), json!(value));
+        }
+        WalkthroughAction::Wait { ms } => {
+            m.insert("kind".into(), json!("wait"));
+            m.insert("ms".into(), json!(ms));
+        }
+    }
+    Value::Object(m)
+}
+
+/// The locator fields an action uses; unused locator kinds stay out of the object.
+fn put_locator(m: &mut serde_json::Map<String, Value>, at: &Locator) {
+    for (key, value) in [("selector", &at.selector), ("test_id", &at.test_id), ("role", &at.role), ("name", &at.name)] {
+        if let Some(v) = value {
+            m.insert(key.to_string(), json!(v));
+        }
+    }
+}
+
+/// Add a batch of events to the run's list, keeping at most [`MAX_WALKTHROUGH_EVENTS`].
+fn keep_events(events: &mut Vec<(Option<usize>, cdp::CdpEvent)>, dropped: &mut u64, step: Option<usize>, batch: Vec<cdp::CdpEvent>) {
+    for ev in batch {
+        if events.len() < MAX_WALKTHROUGH_EVENTS {
+            events.push((step, ev));
+        } else {
+            *dropped += 1;
+        }
+    }
+}
+
+fn run_action(
+    client: &mut CdpClient,
+    action: &WalkthroughAction,
+    secrets: &mut Secrets,
+    main_frame_id: Option<&str>,
+    dl: &Deadline,
+    seen: &mut Vec<cdp::CdpEvent>,
+) -> Result<(), ToolError> {
     action.check()?;
     match action {
         WalkthroughAction::Goto { url, wait_ms } => {
@@ -2530,7 +2600,8 @@ fn run_action(client: &mut CdpClient, action: &WalkthroughAction, secrets: &mut 
         WalkthroughAction::Click { at } => {
             let node = at.node(client, dl)?;
             let (x, y) = node_center(client, node, dl)?;
-            click_at(client, x, y, dl)
+            click_at(client, x, y, dl)?;
+            wait_for_click_navigation(client, main_frame_id, dl, seen)
         }
         WalkthroughAction::Fill { at, value } => {
             let node = at.node(client, dl)?;
@@ -2566,6 +2637,92 @@ fn run_action(client: &mut CdpClient, action: &WalkthroughAction, secrets: &mut 
                 .map(|_| ())
         }
     }
+}
+
+/// How long after a click to wait for a navigation to start before treating it as an in-page click.
+const CLICK_NAVIGATION_GRACE: Duration = Duration::from_millis(500);
+/// The longest a navigation started by a click may take to finish loading before the step is captured anyway.
+const CLICK_NAVIGATION_LOAD: Duration = Duration::from_secs(10);
+/// Pause after the load (or a same-document navigation) so the first paint is in the capture.
+const CLICK_NAVIGATION_SETTLE: Duration = Duration::from_millis(100);
+/// Time kept from the step's action deadline so its URL, screenshot and captures still have room.
+const CLICK_CAPTURE_RESERVE: Duration = Duration::from_millis(250);
+
+/// What the browser events show about a navigation a click started.
+#[derive(Default)]
+struct ClickNavigation {
+    document: bool,
+    loaded: bool,
+    within_document: bool,
+}
+
+impl ClickNavigation {
+    fn observe(&mut self, ev: &cdp::CdpEvent, main_frame_id: Option<&str>) {
+        let is_main = |params: &Value| match (main_frame_id, params.get("frameId").and_then(Value::as_str)) {
+            (Some(main), Some(frame)) => main == frame,
+            _ => true,
+        };
+        match ev.method.as_str() {
+            "Page.frameStartedLoading" if is_main(&ev.params) => self.document = true,
+            "Page.frameNavigated" if ev.params.pointer("/frame/parentId").is_none() => self.document = true,
+            "Page.loadEventFired" => {
+                self.document = true;
+                self.loaded = true;
+            }
+            "Page.navigatedWithinDocument" if is_main(&ev.params) => self.within_document = true,
+            _ => {}
+        }
+    }
+
+    fn started(&self) -> bool {
+        self.document || self.within_document
+    }
+
+    fn finished(&self) -> bool {
+        self.loaded || (self.within_document && !self.document)
+    }
+}
+
+fn pump_click_events(
+    client: &mut CdpClient,
+    main_frame_id: Option<&str>,
+    nav: &mut ClickNavigation,
+    seen: &mut Vec<cdp::CdpEvent>,
+    until: &Deadline,
+) -> Result<(), ToolError> {
+    client.pump_until(until)?;
+    for ev in client.take_events() {
+        nav.observe(&ev, main_frame_id);
+        seen.push(ev);
+    }
+    Ok(())
+}
+
+/// After a click, wait a short grace period to see whether it started a navigation; when one
+/// started, wait for the page to finish loading (or the same-document navigation to end) before
+/// the caller reads the URL and takes captures. Events read here stay in `seen` so the step's
+/// event families still report them. All waits end with the step deadline, less a reserve so the
+/// step's captures still have time.
+fn wait_for_click_navigation(client: &mut CdpClient, main_frame_id: Option<&str>, dl: &Deadline, seen: &mut Vec<cdp::CdpEvent>) -> Result<(), ToolError> {
+    let wait_dl = dl.within(dl.left().saturating_sub(CLICK_CAPTURE_RESERVE));
+    if wait_dl.expired() {
+        return Ok(());
+    }
+    let mut nav = ClickNavigation::default();
+    let grace = wait_dl.within(CLICK_NAVIGATION_GRACE);
+    while !nav.started() && !grace.expired() {
+        pump_click_events(client, main_frame_id, &mut nav, seen, &grace.within(Duration::from_millis(20)))?;
+    }
+    if nav.started() && !nav.finished() {
+        let load = wait_dl.within(CLICK_NAVIGATION_LOAD);
+        while !nav.finished() && !load.expired() {
+            pump_click_events(client, main_frame_id, &mut nav, seen, &load.within(Duration::from_millis(20)))?;
+        }
+    }
+    if nav.started() && !wait_dl.expired() {
+        pump_click_events(client, main_frame_id, &mut nav, seen, &wait_dl.within(CLICK_NAVIGATION_SETTLE))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn query_node(client: &mut CdpClient, selector: &str, dl: &Deadline) -> Result<u64, ToolError> {
