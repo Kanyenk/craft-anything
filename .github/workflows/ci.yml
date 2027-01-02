@@ -42,7 +42,15 @@ jobs:
       windows-command: |
         cargo test --locked -p craft-anything-platform
         cargo test --locked -p craft-anything-ui-egui --lib
-        cargo test --locked -p craft-anything-ui-egui --test smoke windows_manual_validation_journey
+        # cargo test exits 0 when the name filter selects no test, so keep the log and fail the leg
+        # unless the windows_manual_validation_journey filter ran at least one passing test. This
+        # catches a missing or renamed test, or a branch that does not carry it yet.
+        journey_log="${RUNNER_TEMP:-/tmp}/windows-validation-journey.log"
+        cargo test --locked -p craft-anything-ui-egui --test smoke windows_manual_validation_journey 2>&1 | tee "$journey_log"
+        if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$journey_log"; then
+          echo "::error title=Windows validation journey ran no test::the smoke test filter windows_manual_validation_journey selected 0 tests" >&2
+          exit 1
+        fi
         cargo build --locked -p craft-anything
         powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/check-manifest.ps1
         powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/check-manifest.ps1 -UiTest
