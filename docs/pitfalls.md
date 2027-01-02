@@ -712,10 +712,12 @@ added by GCC's specs), so the loader found no `TaskDialog` in the v5 DLL. Embed 
 from `assets/windows.manifest` on Windows, in `apps/craft-anything/build.rs` and
 `crates/ui-egui/build.rs`, and run one ui-egui test on Windows to see it start. The gate's
 `windows-2022` leg (MSVC) runs the ui-egui library tests (`cargo test --locked -p
-craft-anything-ui-egui --lib`) after the platform tests, then builds the app (`cargo build
---locked -p craft-anything`), all with `CRAFT_ANYTHING_REQUIRE_WINRES=1` (`windows-env` in
-`.github/workflows/ci.yml`), so a ui-egui test binary that stops before its first test, a
-failing test, or a build script that cannot embed the shared manifest fails CI. After the
+craft-anything-ui-egui --lib`) and the Windows validation journey smoke test (`cargo test
+--locked -p craft-anything-ui-egui --test smoke windows_manual_validation_journey`) after the
+platform tests, then builds the app (`cargo build --locked -p craft-anything`), all with
+`CRAFT_ANYTHING_REQUIRE_WINRES=1` (`windows-env` in `.github/workflows/ci.yml`), so a ui-egui
+test binary that stops before its first test, a failing test, or a build script that cannot
+embed the shared manifest fails CI. After the
 build, `packaging/windows/check-manifest.ps1` reads `RT_MANIFEST` id 1 with the Win32 resource
 API and compares its bytes with `assets/windows.manifest`, first for the built app exe and then
 with `-UiTest` for the ui-egui library test executable Cargo reports, so an absent or different
