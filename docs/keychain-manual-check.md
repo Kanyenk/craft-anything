@@ -6,6 +6,26 @@ This check runs the real OS keychain path used by the desktop app for `API_TOKEN
 person's keychain; this check covers the real `keyring` store (Windows Credential Manager and the
 macOS login keychain). It is not part of CI.
 
+The UI journey around this card — REA study preparation, pseudo-C export, the API client export
+card, and save, restart/read and forget of both credentials (with a refused forget and its retry)
+— is automated by `windows_manual_validation_journey_rea_prep_pseudocode_api_card_and_keychain`
+in `crates/ui-egui/tests/smoke.rs`. Run it with:
+
+```sh
+cargo test -p craft-anything-ui-egui --test smoke windows_manual_validation_journey
+```
+
+If the default GNU toolchain cannot find `dlltool.exe` on Windows, use the MSVC toolchain as in
+the Windows details below:
+
+```sh
+cargo +stable-x86_64-pc-windows-msvc test -p craft-anything-ui-egui --test smoke windows_manual_validation_journey
+```
+
+That test shares an in-memory credential store between two app instances and never touches the
+real system keychain. **The real Windows Credential Manager remains verified manually with this
+check and `keychain_manual_check`** (and so does the macOS login keychain).
+
 **Linux:** this manual check has not been run on Linux. The Linux build uses the Secret Service
 over D-Bus (for example GNOME Keyring or KWallet with a session bus), but no verified Linux
 result or credential-inspection steps are recorded here. Treat the real Linux keychain path as
@@ -13,8 +33,9 @@ unverified until someone runs the check on a Linux desktop and records a PASS.
 
 The example calls `ApiCredentialStore::system()`, the same store behind the desktop app's
 "Stored credentials in your system keychain" card. The card's buttons and error states are
-covered by `cargo test -p craft-anything-ui-egui --test smoke api_client` with an injected
-backend; the optional desktop step below is a live read-only check of the card.
+covered by `cargo test -p craft-anything-ui-egui --test smoke api_client` and the journey test
+above, both with an injected backend; the optional desktop step below is a live read-only check
+of the card.
 
 **Warning:** the check saves and then deletes the `API_TOKEN` and `API_COOKIE` entries of Craft
 Anything for the current user. It uses obvious test values (`manual-test-token-123` and
@@ -136,7 +157,9 @@ message; do not record a check as passed that did not run.
 ## Recorded results
 
 Run on 2026-12-31 from the working tree at base commit `4b5b364` (uncommitted API client
-changes).
+changes). This PASS is for the manual real-keychain check (`keychain_manual_check`, Windows
+Credential Manager). The UI journey is automated by the smoke test above with an in-memory
+backend, and that test does not replace this manual check.
 
 | Platform | OS | Result |
 | --- | --- | --- |

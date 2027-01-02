@@ -7764,3 +7764,362 @@ fn api_client_export_panel_shows_a_non_2xx_answer() {
     assert!(h.query_by_label_contains("Success: HTTP 2xx").is_none(), "a 404 is not shown as success");
     assert!(h.query_by_label_contains("The call failed").is_none(), "a 404 is an HTTP answer, not a tool failure");
 }
+
+/// True when any small test file below `dir` holds `needle`; credential values must never land
+/// on disk.
+fn folder_has_text(dir: &std::path::Path, needle: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            folder_has_text(&path, needle)
+        } else {
+            !needle.is_empty() && std::fs::read(&path).is_ok_and(|bytes| bytes.windows(needle.len()).any(|window| window == needle.as_bytes()))
+        }
+    })
+}
+
+/// True when any accessible node in the current UI shows `needle` as its name or value.
+fn ui_has_text(h: &Harness<'static, CraftApp>, needle: &str) -> bool {
+    use egui_kittest::kittest::{By, NodeT};
+    h.query_all(By::new().predicate(|_| true)).any(|node| {
+        let node = node.accesskit_node();
+        node.label().is_some_and(|text| text.contains(needle)) || node.value().is_some_and(|text| text.contains(needle))
+    })
+}
+
+/// A headless app on `engine`, sharing `store`, with the project `ws` open on `screen`.
+fn validation_app(
+    engine: std::sync::Arc<craft_anything_engine::Engine>,
+    store: craft_anything_platform::api_credentials::ApiCredentialStore,
+    ws: craft_anything_engine::workspace::Workspace,
+    screen: Screen,
+) -> CraftApp {
+    let mut app = demo::app_with_credentials(engine, store);
+    demo::deep(&mut app);
+    app.workspace = Some(ws.clone());
+    app.facts = craft_anything_ui_egui::project::Facts::read(&ws, None, &app.cargo_env);
+    app.state.screen = screen;
+    app
+}
+
+/// The manual Windows validation as one journey through the real UI and engine: a REA bundle
+/// gives the study a proved rule and the preparation card shows it, pseudo-C exports to a folder
+/// from its proof card, and the API client card saves credentials, reads them in a freshly
+/// opened app, refuses a first forget with the tool's message, and forgets them on retry.
+///
+/// The credentials live in a scripted in-memory store shared by the two apps, with one refused
+/// forget; this test never touches the real system keychain (`keychain_manual_check` covers the
+/// Windows Credential Manager).
+#[test]
+fn windows_manual_validation_journey_rea_prep_pseudocode_api_card_and_keychain() {
+    use craft_anything_engine::project::{Project, Purpose};
+    use craft_anything_engine::readiness::{ReadinessState, evaluate_workspace};
+    use craft_anything_engine::workspace::{TargetRef, Workspace};
+    use craft_anything_engine::{CallOptions, Caller, Consent};
+    use craft_anything_platform::api_credentials::ApiCredentialStore;
+    use craft_anything_ui_egui::Route;
+    use craft_anything_ui_egui::state::{CenterTab, Fill};
+    use egui::accesskit::Role;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // A real little program with one named function the pseudo-C tool can lift.
+    let target = root.join("target.elf");
+    let body = vec![0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3]; // mov eax, 42; ret
+    std::fs::write(&target, craft_anything_testkit::program_facts::elf_with_functions(&[("percent_value", body)])).unwrap();
+    let ws = Workspace::create(&root.join("projects"), "REA Integration Probe", "Study a program", TargetRef::Local { path: target.clone() }).unwrap();
+    let project = Project::create(&ws.investigation_dir(), "REA Integration Probe", Purpose::default()).unwrap();
+
+    let engine = demo::engine(Mode::Experienced, true);
+    {
+        let mut session = engine.session();
+        session.settings.deep_mode = true;
+        session.open_project(project).unwrap();
+    }
+    let call = |id: &str, params: serde_json::Value| engine.call(id, params, CallOptions::new(Caller::Ui).with_consent(Consent::Granted)).unwrap();
+    call("core_target_open", json!({"path": target.display().to_string()}));
+
+    // A REA format-2 bundle: one observed import record (Ghidra) and one open medium question.
+    let rea_evidence = format!("ev_{}", "11".repeat(32));
+    let unknown_id = format!("unk_{}", "cd".repeat(32));
+    let bundle = json!({
+        "evidence_format": 2,
+        "artifacts": [], "providers": [], "environments": [], "scenarios": [], "captures": [],
+        "unknowns": [{
+            "unknown_id": unknown_id,
+            "revision": 1,
+            "question": "Which API builds the checksum?",
+            "status": "open",
+            "severity": "medium",
+            "domain": "native"
+        }],
+        "records": [{
+            "evidence_id": rea_evidence.clone(),
+            "evidence_format": 2,
+            "subject": {"identity": {"kind": "file", "sha256": "a".repeat(64), "format": "pe"}, "name": "target.elf"},
+            "provider": {"id": "ghidra", "name": "Ghidra", "version": "11.4"},
+            "analysis_profile": null, "predicate_type": "rea.analysis",
+            "operation": "inspect_pe_imports", "parameters": {},
+            "raw_result": {"raw": true},
+            "normalized_result": {"imports": [{"name": "CreateFileW"}]},
+            "confidence": "observed", "authority": "shipped-artifact",
+            "environment": {"id": "win", "platform": "windows", "architecture": "x86_64", "isolation": "none"},
+            "limitations": ["imports may be bound at load"],
+            "relationship_coverage": null, "locations": [], "evidence_links": []
+        }]
+    });
+    let bundle_path = root.join("rea-bundle.json");
+    std::fs::write(&bundle_path, serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let imported = call("rea_bundle_import", json!({"path": bundle_path.display().to_string()})).to_json();
+    assert_eq!(imported["result"]["imported"], 1, "{imported}");
+    assert_eq!(imported["result"]["unknowns_added"], 1, "{imported}");
+    let evidence_id = imported["result"]["evidence"][0]["evidence_id"].as_str().expect("the imported evidence id").to_string();
+    let finding =
+        call("core_finding_record", json!({"statement": "The program imports CreateFileW.", "evidence_ids": [evidence_id.clone()], "confidence": "derived"}))
+            .to_json();
+    assert_eq!(finding["result"]["finding_id"], "fnd_1", "{finding}");
+    let sheet = evaluate_workspace(&ws).unwrap();
+    assert_eq!(sheet.state, ReadinessState::ReadyWithAssumptions, "{sheet:?}");
+    assert_eq!((sheet.rules.proved, sheet.rules.assumptions, sheet.unknown_counts.open), (1, 0, 1));
+
+    // The two apps share this in-memory keychain, never the person's real one. Its first forget
+    // is refused so the journey checks the error messages, kept credentials and secret hygiene.
+    let store =
+        ApiCredentialStore::with_backend(std::sync::Arc::new(ScriptedCredentials { fail_forget_times: 1.into(), ..ScriptedCredentials::new(None, None) }));
+    let token = "journey-token-value-123";
+    let cookie = "session=journey-cookie-value-456";
+
+    let app_engine = engine.clone();
+    let app_ws = ws.clone();
+    let app_store = store.clone();
+    let mut h = harness_sized(egui::vec2(1440.0, 1000.0), move || validation_app(app_engine.clone(), app_store.clone(), app_ws.clone(), Screen::Project));
+    h.run_steps(6);
+
+    // 1. Study preparation: the REA-backed rule is proved and the question stays open.
+    h.get_by_label("Study preparation");
+    h.get_by_label("Study ready with assumptions");
+    h.get_by_label("1 proved rule(s), 0 assumption(s), 1 open question(s)");
+    h.get_by_label("The build can start. Treat assumptions as unproved.");
+    h.get_by_label("Show details").click_accesskit();
+    h.run_steps(3);
+    h.get_by_label("Hide details");
+    h.get_by_label("The program imports CreateFileW.");
+    h.get_by_label("fnd_1: proved, derived");
+    let proof = format!("Proof {evidence_id}: REA {rea_evidence} (Ghidra), inspect_pe_imports, derived");
+    h.get_by_label(&proof);
+    h.get_by_label("Which API builds the checksum? — open [medium]");
+    assert!(
+        std::fs::read_to_string(ws.investigation_dir().join("spec.md")).is_ok_and(|md| md.contains("The program imports CreateFileW.")),
+        "spec.md lists the rule"
+    );
+
+    // 2. Pseudo-C: run the tool from the palette, then write it from the proof card's button.
+    h.state_mut().state.screen = Screen::Workbench;
+    h.state_mut().run_tool("native_function_pseudocode", json!({"function": "percent_value"}), Route::Palette, Consent::Granted);
+    assert!(
+        wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none() && matches!(a.state.views.get(&CenterTab::Result), Some(Fill::Ready(_)))),
+        "the pseudo-C tool finishes into the Result tab"
+    );
+    h.run_steps(3);
+    let pseudo_dir = root.join("pseudo-c-export");
+    std::fs::create_dir_all(&pseudo_dir).unwrap();
+    h.get_by_label("Write the pseudo-C to a folder…").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Write the pseudo-C to a folder…").click_accesskit();
+    h.run_steps(2);
+    // The native folder dialog is skipped headless: hand the chosen folder back the way its
+    // picker does, so the app's own Pick::ExportPseudoC wiring runs.
+    let job_folder = pseudo_dir.clone();
+    h.state_mut().jobs.spawn("Choose a folder for the pseudo-C", false, move |_| {
+        Ok(craft_anything_ui_egui::Done::Picked { pick: craft_anything_ui_egui::Pick::ExportPseudoC, path: Some(job_folder) })
+    });
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the folder pick and pseudo-C export jobs finish");
+    h.run_steps(3);
+    let files: Vec<_> = std::fs::read_dir(&pseudo_dir).unwrap().flatten().map(|entry| entry.path()).collect();
+    assert_eq!(files.len(), 1, "one pseudo-C file was written: {files:?}");
+    let pseudo_file = &files[0];
+    assert!(pseudo_file.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with("_percent_value.c")), "{pseudo_file:?}");
+    let code = std::fs::read_to_string(pseudo_file).unwrap();
+    assert!(code.starts_with("// Function: percent_value\n"), "{code}");
+    assert!(code.contains("// Address: 0x1000\n") && code.contains("// Binary: target.elf\n") && code.contains("// Engine: "), "{code}");
+    let pseudo_body = code.split_once("\n\n").map_or("", |(_, body)| body.trim());
+    assert!(
+        pseudo_body.starts_with("int32_t percent_value()")
+            && pseudo_body.contains("0x2a")
+            && pseudo_body.contains("return")
+            && !code.contains("// Limitation:"),
+        "the whole lifted function is written: {pseudo_body}"
+    );
+    let written_path = pseudo_file.display().to_string();
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| !*err && text.starts_with("Saved ") && text.contains(&written_path)),
+        "the written path is toasted: {:?}",
+        h.state().state.toasts
+    );
+    assert_eq!(h.state().settings.pseudo_c_dir.as_deref(), Some(pseudo_dir.as_path()), "the export folder is remembered");
+    assert_eq!(h.state().state.toast_folder.as_deref(), Some(pseudo_dir.as_path()));
+
+    // 3. API client export card: the credentials start unsaved, then save into the keychain.
+    let openapi = root.join("openapi.json");
+    std::fs::write(
+        &openapi,
+        serde_json::to_vec(&json!({
+            "openapi": "3.0.3",
+            "info": {"title": "Validation API", "version": "1"},
+            "paths": {"/ping": {"get": {"responses": {"200": {"description": "ok"}}}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let client_dir = root.join("api-client-export");
+    h.state_mut().run_tool(
+        "web_api_client_export",
+        json!({"path": openapi.display().to_string(), "output_directory": client_dir.display().to_string()}),
+        Route::Palette,
+        Consent::Granted,
+    );
+    assert!(
+        wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none() && matches!(a.state.views.get(&CenterTab::Result), Some(Fill::Ready(_)))),
+        "the API client export finishes into the Result tab"
+    );
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the initial credential check finishes");
+    h.run_steps(3);
+    assert!(client_dir.join("manifest.json").is_file() && client_dir.join("clients/api/client.py").is_file(), "the API client files are on disk");
+    h.get_by_label("Stored credentials in your system keychain");
+    h.get_by_label("API_TOKEN: not saved");
+    h.get_by_label("API_COOKIE: not saved");
+
+    api_client_enter_password(&mut h, "API_TOKEN", token);
+    api_client_enter_password(&mut h, "API_COOKIE", cookie);
+    h.get_by_label("Save in keychain").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Save in keychain").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the keychain save job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| !*err && text == "Saved the API credentials in your system keychain."),
+        "the save is toasted: {:?}",
+        h.state().state.toasts
+    );
+    let stored = store.load().unwrap();
+    assert_eq!(stored.token.as_deref(), Some(token));
+    assert_eq!(stored.cookie.as_deref(), Some(cookie));
+    for label in ["API_TOKEN", "API_COOKIE"] {
+        let after = h.get_by_role_and_label(Role::PasswordInput, label).value();
+        assert!(after.as_deref().is_none_or(str::is_empty), "the {label} field is cleared after saving: {after:?}");
+    }
+    let settings_text = serde_json::to_string(&h.state().settings).unwrap();
+    assert!(!settings_text.contains(token) && !settings_text.contains(cookie), "the credentials never reach the settings");
+    assert!(!h.state().log.iter().any(|line| line.text.contains(token) || line.text.contains(cookie)), "the credentials never reach the app log");
+    assert!(!folder_has_text(&ws.root, token) && !folder_has_text(&ws.root, cookie), "the credentials never reach the project folder");
+    assert!(!folder_has_text(&client_dir, token) && !folder_has_text(&client_dir, cookie), "the credentials never reach the exported client");
+    assert!(!ui_has_text(&h, token) && !ui_has_text(&h, cookie), "the credentials never show in the UI after saving");
+
+    // 4. A fresh engine and app (a restart) reload the project from disk, share the keychain,
+    //    read both saved credentials without typing them again, then forget them.
+    drop(h);
+    let engine2 = demo::engine(Mode::Experienced, true);
+    {
+        let mut session = engine2.session();
+        session.settings.deep_mode = true;
+        session.open_project(Project::open(&ws.investigation_dir()).unwrap()).unwrap();
+        assert!(session.ledger().any(|e| e.id == evidence_id), "the restarted session reloaded the project evidence from disk");
+    }
+    let app_engine = engine2.clone();
+    let app_ws = ws.clone();
+    let app_store = store.clone();
+    let mut h = harness_sized(egui::vec2(1440.0, 1000.0), move || validation_app(app_engine.clone(), app_store.clone(), app_ws.clone(), Screen::Workbench));
+    h.run_steps(3);
+    let client_dir_restart = root.join("api-client-export-restart");
+    h.state_mut().run_tool(
+        "web_api_client_export",
+        json!({"path": openapi.display().to_string(), "output_directory": client_dir_restart.display().to_string()}),
+        Route::Palette,
+        Consent::Granted,
+    );
+    assert!(
+        wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none() && matches!(a.state.views.get(&CenterTab::Result), Some(Fill::Ready(_)))),
+        "the restarted app finishes the API client export"
+    );
+    h.run_steps(4);
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the restarted app reads the stored credentials");
+    h.run_steps(3);
+    assert!(client_dir_restart.join("manifest.json").is_file(), "the second export wrote its manifest");
+    h.get_by_label("Stored credentials in your system keychain");
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+
+    // 5. A refused forget keeps both credentials and shows the tool's message and remediation
+    //    without leaking a secret; "Try again" forgets them.
+    h.get_by_label("Forget stored credentials").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Forget stored credentials").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the refused keychain forget job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: saved in your system keychain");
+    h.get_by_label("API_COOKIE: saved in your system keychain");
+    let forget_failed = "could not forget the stored API credentials: The system keychain is locked.";
+    let forget_remediation = "Unlock your system keychain, then try again.";
+    assert!(h.query_all_by_label_contains(forget_failed).next().is_some(), "the tool's forget failure message is shown");
+    assert!(h.query_all_by_label_contains(forget_remediation).next().is_some(), "the tool's forget remediation is shown");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| *err && text.contains(forget_failed) && text.contains(forget_remediation)),
+        "the refused forget is toasted with its remediation: {:?}",
+        h.state().state.toasts
+    );
+    assert!(
+        !h.state().state.toasts.iter().any(|(text, _)| text.contains("Forgot the stored API credentials")),
+        "no success toast after a refused forget: {:?}",
+        h.state().state.toasts
+    );
+    let still_stored = store.load().unwrap();
+    assert_eq!(still_stored.token.as_deref(), Some(token), "the refused forget leaves the token stored");
+    assert_eq!(still_stored.cookie.as_deref(), Some(cookie), "the refused forget leaves the cookie stored");
+    for label in ["API_TOKEN", "API_COOKIE"] {
+        let after = h.get_by_role_and_label(Role::PasswordInput, label).value();
+        assert!(after.as_deref().is_none_or(str::is_empty), "the {label} field stays empty after a refused forget: {after:?}");
+    }
+    assert!(!ui_has_text(&h, token) && !ui_has_text(&h, cookie), "the credentials never show in the UI after a refused forget");
+    assert!(
+        h.state().state.toasts.iter().all(|(text, _)| !text.contains(token) && !text.contains(cookie)),
+        "the refused forget never shows a credential in a toast: {:?}",
+        h.state().state.toasts
+    );
+    let settings_text = serde_json::to_string(&h.state().settings).unwrap();
+    assert!(!settings_text.contains(token) && !settings_text.contains(cookie), "the credentials never reach the settings after a refused forget");
+    assert!(
+        !h.state().log.iter().any(|line| line.text.contains(token) || line.text.contains(cookie)),
+        "the credentials never reach the app log after a refused forget"
+    );
+    assert!(!folder_has_text(&ws.root, token) && !folder_has_text(&ws.root, cookie), "the credentials never reach the project folder after a refused forget");
+    assert!(
+        !folder_has_text(&client_dir, token) && !folder_has_text(&client_dir, cookie),
+        "the credentials never reach the exported client after a refused forget"
+    );
+    assert!(
+        !folder_has_text(&client_dir_restart, token) && !folder_has_text(&client_dir_restart, cookie),
+        "the credentials never reach the restarted export after a refused forget"
+    );
+
+    h.get_by_label("Try again").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Try again").click_accesskit();
+    assert!(wait(&mut h, |a| !a.busy() && a.jobs.running().next().is_none()), "the retried keychain forget job finishes");
+    h.run_steps(3);
+    h.get_by_label("API_TOKEN: not saved");
+    h.get_by_label("API_COOKIE: not saved");
+    assert!(h.query_all_by_label_contains(forget_failed).next().is_none(), "the refused forget message is gone after the successful retry");
+    assert!(
+        h.state().state.toasts.iter().any(|(text, err)| !*err && text == "Forgot the stored API credentials."),
+        "the retried forget is toasted: {:?}",
+        h.state().state.toasts
+    );
+    assert!(!h.state().state.toasts.iter().any(|(_, err)| *err), "the refused forget error toast is gone: {:?}", h.state().state.toasts);
+    assert!(store.load().unwrap().is_empty(), "the keychain holds no credential after the retried forget");
+}
